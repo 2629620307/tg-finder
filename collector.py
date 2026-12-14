@@ -1,93 +1,87 @@
 import os
 import re
 import sqlite3
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import urlopen, Request
+from urllib.parse import urlsplit
 from html.parser import HTMLParser
 
-DB_PATH = Path(os.getenv(
-    "DATABASE_PATH",
-    "/app/data/tg_finder.db"
-))
-
+DB_PATH = Path(os.getenv('DATABASE_PATH', '/app/data/tg_finder.db'))
+LIMIT = 50
 
 class PageParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.meta = {}
-
+        self.links = set()
+        self.channel = False
     def handle_starttag(self, tag, attrs):
-        if tag == "meta":
-            data = dict(attrs)
-            key = data.get("property")
-            if key:
-                self.meta[key] = data.get("content", "")
+        data = dict(attrs)
+        if tag == 'meta' and data.get('property'):
+            self.meta[data['property']] = data.get('content', '')
+        if 'tgme_channel_info_header_title' in data.get('class', '').split():
+            self.channel = True
+        if tag == 'a':
+            u = urlsplit(data.get('href', ''))
+            if u.scheme == 'https' and u.hostname == 't.me':
+                parts = u.path.strip('/').split('/')
+                if parts[0] == 's':
+                    parts = parts[1:]
+                if parts and re.fullmatch(r'[a-zA-Z0-9_]{5,32}', parts[0]):
+                    self.links.add(parts[0].lower())
 
+def fetch(username):
+    request = Request('https://t.me/s/' + username, headers={'User-Agent':'TGFinder/2.0'})
+    try:
+        with urlopen(request, timeout=15) as response:
+            if urlsplit(response.geturl()).hostname != 't.me':
+                return None
+            html = response.read(1500000).decode('utf-8', errors='replace')
+        parser = PageParser()
+        parser.feed(html)
+        return parser if parser.channel else None
+    finally:
+        time.sleep(3)
 
-def collect(username):
-    username = username.strip().lstrip("@").lower()
-
-    if not re.fullmatch(r"[a-z0-9_]{4,64}", username):
+def store(username, parser):
+    title = parser.meta.get('og:title', '').strip()
+    description = parser.meta.get('og:description', '').strip()
+    if not title:
         return False
-
-    url = "https://t.me/" + username
-
-    request = Request(
-        url,
-        headers={"User-Agent": "TGFinder/1.0"}
-    )
-
-    with urlopen(request, timeout=15) as response:
-        html = response.read(1000000).decode(
-            "utf-8", errors="replace"
-        )
-
-    parser = PageParser()
-    parser.feed(html)
-
-    title = parser.meta.get("og:title", "").strip()
-    description = parser.meta.get("og:description", "")
-
-    if not title or not description:
-        return False
-
     now = datetime.now(timezone.utc).isoformat()
-
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-
-        exists = conn.execute(
-            "SELECT id FROM resources WHERE lower(username)=?",
-            (username,)
-        ).fetchone()
-
-        if exists:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
             return False
-
-        conn.execute(
-            """INSERT INTO resources
-            (title, category, username, url,
-             description, tags, language,
-             status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                title[:100], "其他", username, url,
-                description[:500], "自动采集", "不限",
-                "pending", now, now
-            )
-        )
-
+        conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '频道', username, 'https://t.me/'+username, description[:500], '自动采集', '不限', 'pending', now, now))
     return True
 
-
-if __name__ == "__main__":
-    import time
-
-    seeds = os.getenv("COLLECTOR_SEEDS", "telegram")
-    for username in seeds.split(",")[:50]:
+def main():
+    seeds = os.getenv('COLLECTOR_SEEDS', 'telegram,telegramtips,durov').split(',')
+    with sqlite3.connect(DB_PATH, timeout=15) as conn:
+        seeds += [r[0] for r in conn.execute("SELECT username FROM resources WHERE status='approved' AND category='频道' ORDER BY updated_at DESC LIMIT 20")]
+    queue = deque(seeds)
+    seen = set()
+    added = 0
+    while queue and len(seen) < LIMIT:
+        name = queue.popleft().strip().lstrip('@').lower()
+        if name in seen or not re.fullmatch(r'[a-z0-9_]{5,32}', name):
+            continue
+        seen.add(name)
         try:
-            print(username, collect(username))
+            parser = fetch(name)
+            if parser is None:
+                continue
+            added += int(store(name, parser))
+            queue.extend(sorted(parser.links - seen))
         except Exception as error:
-            print(username, str(error))
-        time.sleep(3)
+            print(name, str(error), flush=True)
+            if getattr(error, 'code', None) in (403, 429):
+                break
+    print(f'Discovery finished: checked={len(seen)} added={added}', flush=True)
+
+if __name__ == '__main__':
+    main()
