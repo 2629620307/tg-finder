@@ -1,0 +1,156 @@
+import os, sqlite3, csv, io, re
+from datetime import datetime, timezone
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, HttpUrl
+
+BASE = Path(__file__).resolve().parent
+DB_PATH = Path(os.getenv('DATABASE_PATH', str(BASE / 'data' / 'tg_finder.db')))
+ADMIN_KEY = os.getenv('ADMIN_KEY', 'change-this-admin-key')
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title='TG Finder', version='1.0.0', description='Telegram public resource directory MVP')
+
+CATEGORIES = ['频道', '群组', '机器人', '工具', '资讯', '其他']
+
+
+def connect():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with connect() as conn:
+        conn.execute('''CREATE TABLE IF NOT EXISTS resources (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            username TEXT NOT NULL,
+            url TEXT NOT NULL UNIQUE,
+            description TEXT DEFAULT '',
+            tags TEXT DEFAULT '',
+            language TEXT DEFAULT '不限',
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )''')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_resources_status ON resources(status)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_resources_category ON resources(category)')
+
+init_db()
+
+class ResourceIn(BaseModel):
+    title: str = Field(min_length=2, max_length=100)
+    category: str
+    username: str = Field(min_length=3, max_length=64)
+    url: str
+    description: str = Field(default='', max_length=500)
+    tags: str = Field(default='', max_length=250)
+    language: str = Field(default='不限', max_length=30)
+
+
+def clean_public_tg_url(url: str) -> str:
+    url = url.strip()
+    if not re.fullmatch(r'https?://t\.me/[A-Za-z0-9_]{4,64}/?', url):
+        raise ValueError('只接受公开的 t.me 用户名链接，例如 https://t.me/example；不接受私密邀请链接。')
+    return url.rstrip('/')
+
+
+def require_admin(request: Request):
+    supplied = request.headers.get('x-admin-key', '')
+    if not ADMIN_KEY or ADMIN_KEY == 'change-this-admin-key' or supplied != ADMIN_KEY:
+        raise HTTPException(status_code=401, detail='管理员密钥错误，或尚未在环境变量中设置 ADMIN_KEY。')
+
+
+@app.get('/', response_class=HTMLResponse)
+def home():
+    return (BASE / 'templates' / 'index.html').read_text(encoding='utf-8')
+
+@app.get('/api/meta')
+def meta():
+    with connect() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM resources WHERE status='approved'").fetchone()[0]
+        categories = [dict(name=c, count=conn.execute("SELECT COUNT(*) FROM resources WHERE status='approved' AND category=?", (c,)).fetchone()[0]) for c in CATEGORIES]
+    return {'name':'TG Finder', 'version':'1.0.0', 'total':total, 'categories':categories}
+
+@app.get('/api/search')
+def search(q: str = '', category: str = '', language: str = '', limit: int = 50, offset: int = 0):
+    limit = max(1, min(limit, 100)); offset = max(0, offset)
+    clauses = ["status='approved'"]
+    params = []
+    if q.strip():
+        term = '%' + q.strip().replace('%','') + '%'
+        clauses.append('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)')
+        params += [term, term, term, term]
+    if category and category in CATEGORIES:
+        clauses.append('category=?'); params.append(category)
+    if language and language != '不限':
+        clauses.append('language=?'); params.append(language)
+    where = ' AND '.join(clauses)
+    with connect() as conn:
+        total = conn.execute(f'SELECT COUNT(*) FROM resources WHERE {where}', params).fetchone()[0]
+        rows = conn.execute(f'''SELECT id,title,category,username,url,description,tags,language,created_at
+            FROM resources WHERE {where} ORDER BY created_at DESC LIMIT ? OFFSET ?''', params + [limit, offset]).fetchall()
+    return {'total':total, 'items':[dict(r) for r in rows], 'limit':limit, 'offset':offset}
+
+@app.post('/api/resources')
+def submit_resource(item: ResourceIn):
+    if item.category not in CATEGORIES:
+        raise HTTPException(400, '资源分类无效。')
+    try:
+        url = clean_public_tg_url(item.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    username = item.username.strip().lstrip('@')
+    if not re.fullmatch(r'[A-Za-z0-9_]{4,64}', username):
+        raise HTTPException(400, 'Telegram 用户名格式不正确。')
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        with connect() as conn:
+            cur = conn.execute('''INSERT INTO resources(title,category,username,url,description,tags,language,status,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?)''', (item.title.strip(),item.category,username,url,item.description.strip(),item.tags.strip(),item.language.strip(),now,now))
+            rid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, '这个 Telegram 链接已经收录或正在审核。')
+    return {'ok':True,'id':rid,'message':'提交成功，等待管理员审核后展示。'}
+
+@app.get('/api/admin/pending')
+def pending(request: Request):
+    require_admin(request)
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY created_at ASC").fetchall()
+    return {'items':[dict(r) for r in rows]}
+
+@app.post('/api/admin/{resource_id}/approve')
+def approve(resource_id: int, request: Request):
+    require_admin(request)
+    with connect() as conn:
+        cur = conn.execute("UPDATE resources SET status='approved',updated_at=? WHERE id=? AND status='pending'", (datetime.now(timezone.utc).isoformat(),resource_id))
+        if not cur.rowcount: raise HTTPException(404,'未找到待审核资源。')
+    return {'ok':True}
+
+@app.delete('/api/admin/{resource_id}')
+def delete_resource(resource_id: int, request: Request):
+    require_admin(request)
+    with connect() as conn:
+        cur = conn.execute('DELETE FROM resources WHERE id=?',(resource_id,))
+        if not cur.rowcount: raise HTTPException(404,'未找到资源。')
+    return {'ok':True}
+
+@app.get('/api/admin/export.csv')
+def export_csv(request: Request):
+    require_admin(request)
+    with connect() as conn:
+        rows = conn.execute('SELECT id,title,category,username,url,description,tags,language,status,created_at FROM resources ORDER BY id').fetchall()
+    output = io.StringIO(); writer = csv.writer(output)
+    writer.writerow(['id','title','category','username','url','description','tags','language','status','created_at'])
+    writer.writerows([tuple(r) for r in rows])
+    data = '\ufeff' + output.getvalue()
+    return StreamingResponse(iter([data]), media_type='text/csv; charset=utf-8', headers={'Content-Disposition':'attachment; filename=tg_finder_resources.csv'})
+
+@app.get('/health')
+def health():
+    return {'ok':True,'service':'TG Finder','version':'1.0.0'}
