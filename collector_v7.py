@@ -34,6 +34,11 @@ def enqueue(db, names, priority=0):
     db.executemany("INSERT OR IGNORE INTO discovery_queue(username) VALUES (?)",valid)
     if priority: db.executemany("INSERT OR IGNORE INTO discovery_priority VALUES (?)",valid)
 
+def batch_size(checked,budget,workers,quota):
+    slot=checked%10
+    boundary=min(x for x in (6,quota,10) if x>slot)
+    return min(workers,budget-checked,boundary-slot)
+
 def inspect(name):
     try:
         return name, fetch(name), None
@@ -90,7 +95,7 @@ def main():
                     WHERE q.due<=? AND q.username NOT IN (SELECT username FROM deleted_handles)
                     ORDER BY CASE WHEN (EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=q.username))=? THEN 0 ELSE 1 END,
                     CASE WHEN (NOT EXISTS (SELECT 1 FROM resources r WHERE lower(r.username)=q.username))=? THEN 0 ELSE 1 END,
-                    q.due,q.username LIMIT ?""",(time.time(),prefer,fresh,min(workers,budget-checked))).fetchall()
+                    q.due,q.username LIMIT ?""",(time.time(),prefer,fresh,batch_size(checked,budget,workers,quota))).fetchall()
             if not batch:
                 break
             results = list(pool.map(inspect, [r[0] for r in batch]))
@@ -114,7 +119,7 @@ def main():
                         auto_approved+=changed
                 with connect() as db:
                     if parser is not None:
-                        enqueue(db, sorted(parser.links - {name})[:50], priority=int(suggest(parser.meta.get('og:title',''),parser.meta.get('og:description',''),name)['language']=='中文'))
+                        enqueue(db, sorted(parser.links - {name})[:50], priority=int(bool(after and after[1]=='中文')))
                         db.execute("INSERT OR REPLACE INTO discovery_health VALUES (?,0,?)", (name, now))
                         db.execute("UPDATE discovery_queue SET due=?,failures=0 WHERE username=?", (now+86400,name))
                     else:
