@@ -11,7 +11,7 @@ class CommercialE2E(unittest.TestCase):
             app.init_db()
             with app.connect() as db:
                 db.execute("INSERT INTO resources(title,category,username,url,status,created_at,updated_at) VALUES('Test','频道','testchannel','https://t.me/testchannel','approved','2026','2026')")
-            client=TestClient(app)
+            client=TestClient(app.app)
             headers={'x-admin-key':'test-only-key'}
             self.assertEqual(client.get('/api/admin/revenue').status_code,401)
             order=client.post('/api/ad-requests',json={'resource_id':1,'days':7})
