@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.error import HTTPError
 from collector import DB_PATH, fetch, store
+from institution_verify import pages
+from review import init_audit
 
 def connect():
     return sqlite3.connect(DB_PATH, timeout=30)
@@ -42,7 +44,18 @@ def main():
         enqueue(db, os.getenv('COLLECTOR_SEEDS', 'telegram,telegramtips,durov').split(','))
         enqueue(db, [r[0] for r in db.execute(
             "SELECT username FROM resources WHERE status='approved' AND category='频道'")])
+        init_audit(db)
+        names=list(pages())[:200]
+        enqueue(db,names)
+        # Recheck eligible historical pending channels, without overriding provider backoff.
+        db.execute("CREATE TABLE IF NOT EXISTS institution_recheck(username TEXT PRIMARY KEY)")
+        for name in names:
+            if db.execute("SELECT 1 FROM resources WHERE username=? AND status='pending' AND tags='自动采集'",(name,)).fetchone():
+                if db.execute("INSERT OR IGNORE INTO institution_recheck VALUES(?)",(name,)).rowcount:
+                    db.execute("UPDATE discovery_queue SET due=? WHERE username=? AND failures=0",(time.time()-1,name))
     checked = added = 0
+    auto_approved=0
+    trusted_checked=0
     errors = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
@@ -59,7 +72,14 @@ def main():
                 if parser is None:
                     errors[code or 'no_preview'] = errors.get(code or 'no_preview',0)+1
                 if parser is not None:
+                    with connect() as db:
+                        before=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
                     added += int(store(name, parser))
+                    if name in names:
+                        trusted_checked+=1
+                        with connect() as db:
+                            after=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
+                        auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                 with connect() as db:
                     if parser is not None:
                         enqueue(db, parser.links)
@@ -78,6 +98,8 @@ def main():
             time.sleep(5)
     with connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS collector_summary (id INTEGER PRIMARY KEY CHECK(id=1), checked INTEGER, added INTEGER, errors TEXT, finished REAL)")
+        db.execute('CREATE TABLE IF NOT EXISTS institution_summary (id INTEGER PRIMARY KEY, configured INTEGER, checked INTEGER, approved INTEGER, finished REAL)')
+        db.execute('INSERT OR REPLACE INTO institution_summary VALUES(1,?,?,?,?)',(len(names),trusted_checked,auto_approved,time.time()))
         import json
         db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(errors),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
