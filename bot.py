@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from app import search, CATEGORIES, connect
 from commercial import ads, record_delivery
 from datetime import date, timedelta
+from membership import identity, register, is_vip
 
 def api(method, **params):
     token = os.environ['BOT_TOKEN']
@@ -27,7 +28,7 @@ def popular(query=None):
 
 def reply(query, delivery=None):
     if query.startswith('/start') or query.startswith('/help'):
-        return '欢迎使用 TG Finder。发送关键词搜索已审核的公开资源。\n/categories 分类 · /hot 热门分类 · /page 2 关键词 翻页'
+        return '欢迎使用 TG Finder。发送关键词搜索已审核的公开资源。\n/categories 分类 · /hot 热门分类 · /page 2 关键词 翻页 · /invite 邀请 · /vip 会员'
     if query == '/hot':
         return '热门分类（近7天）\n' + ('\n'.join(f'{r[0]}: {r[1]}' for r in popular()) or '暂无统计')
     if query == '/categories':
@@ -124,7 +125,16 @@ def main():
                 if msg.get('chat', {}).get('type') != 'private' or not msg.get('text'):
                     continue
                 delivered=[]
-                body=reply(msg['text'],delivered)
+                query=msg['text']
+                uid=identity(msg['chat']['id'],os.getenv('MEMBER_SECRET') or os.environ['BOT_TOKEN'])
+                referral=query.split(maxsplit=1)[1] if query.startswith('/start ') else ''
+                with connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    code,points,until=register(db,uid,referral)
+                if query in ('/vip','/invite'):
+                    body='会员状态：'+('VIP' if is_vip(until) else '普通会员')+'\n邀请积分：'+str(points)+'\n邀请链接：https://t.me/TGFinderGlobalSearchBot?start='+code
+                else:
+                    body=reply(query,delivered)
                 api('sendMessage', chat_id=msg['chat']['id'], text=body, reply_markup=keyboard(msg['chat']['id'],msg['text'],body), disable_web_page_preview='true')
                 for ad_id in delivered:
                     record_delivery(ad_id)
