@@ -49,6 +49,8 @@ class PageParser(HTMLParser):
         if tag=='div' and self.sample_depth: self.sample_depth-=1
 
 def fetch(username):
+    if not re.fullmatch(r'[a-zA-Z0-9_]{5,32}', username):
+        return None
     request = Request('https://t.me/s/' + username, headers={'User-Agent':'TGFinder/2.0'})
     try:
         with urlopen(request, timeout=15) as response:
