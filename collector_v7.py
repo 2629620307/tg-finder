@@ -95,6 +95,7 @@ def main():
                     WHERE q.due<=? AND q.username NOT IN (SELECT username FROM deleted_handles)
                     ORDER BY CASE WHEN (EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=q.username))=? THEN 0 ELSE 1 END,
                     CASE WHEN (NOT EXISTS (SELECT 1 FROM resources r WHERE lower(r.username)=q.username))=? THEN 0 ELSE 1 END,
+                    CASE WHEN EXISTS (SELECT 1 FROM resources r WHERE r.username=q.username AND r.status='pending' AND r.language='中文') THEN 0 WHEN NOT EXISTS (SELECT 1 FROM resources r WHERE r.username=q.username AND r.status='approved') THEN 1 ELSE 2 END,
                     q.due,q.username LIMIT ?""",(time.time(),prefer,fresh,batch_size(checked,budget,workers,quota))).fetchall()
             if not batch:
                 break
