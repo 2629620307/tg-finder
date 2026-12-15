@@ -14,6 +14,12 @@ def main():
     with connect() as db:
         enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr,telegramitalia,telegramde,telegramarabic,telegramkr').split(','))
         enqueue(db, [row[0] for row in db.execute("SELECT username FROM resources WHERE status='pending' AND category='频道' ORDER BY id DESC LIMIT 100")])
+        # Import operator-provided, permissioned public usernames from a local file.
+        seed_file=os.getenv('DISCOVERY_SEED_FILE')
+        if seed_file:
+            with open(seed_file,encoding='utf-8') as source:
+                from itertools import islice
+                enqueue(db,[line.strip() for line in islice(source,10000)])
     print('Public seed and submission discovery queued', flush=True)
     endpoint = os.getenv('DISCOVERY_SEARCH_URL')
     if not endpoint:
