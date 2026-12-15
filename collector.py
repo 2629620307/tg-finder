@@ -19,12 +19,16 @@ class PageParser(HTMLParser):
         self.meta = {}
         self.links = set()
         self.channel = False
+        self.group = False
+        self.extra = False
+        self.extra_text = ''
     def handle_starttag(self, tag, attrs):
         data = dict(attrs)
         if tag == 'meta' and data.get('property'):
             self.meta[data['property']] = data.get('content', '')
         if 'tgme_channel_info_header_title' in data.get('class', '').split():
             self.channel = True
+        if 'tgme_page_extra' in data.get('class','').split(): self.extra=True
         if tag == 'a':
             u = urlsplit(data.get('href', ''))
             if u.scheme == 'https' and u.hostname == 't.me':
@@ -33,6 +37,11 @@ class PageParser(HTMLParser):
                     parts = parts[1:]
                 if parts and re.fullmatch(r'[a-zA-Z0-9_]{5,32}', parts[0]):
                     self.links.add(parts[0].lower())
+
+    def handle_data(self,data):
+        if self.extra: self.extra_text += data
+    def handle_endtag(self,tag):
+        if tag=='div' and self.extra: self.extra=False
 
 def fetch(username):
     request = Request('https://t.me/s/' + username, headers={'User-Agent':'TGFinder/2.0'})
@@ -43,7 +52,13 @@ def fetch(username):
             html = response.read(1500000).decode('utf-8', errors='replace')
         parser = PageParser()
         parser.feed(html)
-        return parser if parser.channel else None
+        if parser.channel: return parser
+        # Separate public group landing page; never join or read member lists.
+        with urlopen(Request('https://t.me/'+username,headers={'User-Agent':'TGFinder/2.0'}),timeout=15) as response:
+            if urlsplit(response.geturl()).hostname!='t.me': return None
+            group=PageParser(); group.feed(response.read(500000).decode('utf-8',errors='replace'))
+        group.group=bool(re.search(r'\\b[\\d, .]+\\s+members\\b',group.extra_text,re.I))
+        return group if group.group and group.meta.get('og:title') else None
     finally:
         time.sleep(3)
 
@@ -56,12 +71,12 @@ def store(username, parser):
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
-            if not reconsider(conn,username,title,description):
+            if not reconsider(conn,username,title,description) and not parser.group:
                 auto_review(conn,username,title,description)
             return False
         advice=suggest(title,description,username)
-        conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '频道', username, 'https://t.me/'+username, description[:500], '自动采集', advice['language'], 'pending', now, now))
-        auto_review(conn,username,title,description)
+        conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '群组' if parser.group else '频道', username, 'https://t.me/'+username, description[:500], '自动采集', advice['language'], 'pending', now, now))
+        if not parser.group: auto_review(conn,username,title,description)
     return True
 
 def main():
