@@ -12,6 +12,10 @@ def main():
     status=get('/api/collection-status')
     assert status['approved']>=0 and status['pending']>=0
     result={'health':health,'collection':status}
+    total=status['approved']
+    zh=status.get('approved_zh',0)
+    assert 0<=zh<=total
+    result['chinese_target']={'target_percent':70,'current_percent':round(100*zh/max(1,total),2),'additional_chinese_if_other_languages_fixed':max(0,(7*total-10*zh+2)//3)}
     key=os.getenv('PROBE_ADMIN_KEY')
     if key:
         check=get('/api/admin/operational-health',key)
