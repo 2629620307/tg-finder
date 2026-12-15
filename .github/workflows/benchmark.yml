@@ -1,0 +1,25 @@
+name: Million row benchmark
+on:
+  push:
+    paths:
+      - benchmark.py
+      - .github/workflows/benchmark.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python benchmark.py --rows 1000000
+      - name: Public deployment probe
+        run: |
+          curl --fail --max-time 30 --retry 2 https://tg-finder-production.up.railway.app/health
+          echo
+          curl --fail --max-time 30 https://tg-finder-production.up.railway.app/api/meta
