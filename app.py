@@ -1,4 +1,4 @@
-import os, sqlite3, csv, io, re
+import os, sqlite3, csv, io, re, hmac
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
@@ -56,12 +56,12 @@ def clean_public_tg_url(url: str) -> str:
     url = url.strip()
     if not re.fullmatch(r'https?://t\.me/[A-Za-z0-9_]{4,64}/?', url):
         raise ValueError('只接受公开的 t.me 用户名链接，例如 https://t.me/example；不接受私密邀请链接。')
-    return url.rstrip('/')
+    return 'https://t.me/' + url.rstrip('/').split('/')[-1].lower()
 
 
 def require_admin(request: Request):
     supplied = request.headers.get('x-admin-key', '')
-    if not ADMIN_KEY or ADMIN_KEY == 'change-this-admin-key' or supplied != ADMIN_KEY:
+    if not ADMIN_KEY or ADMIN_KEY == 'change-this-admin-key' or not hmac.compare_digest(supplied.encode(), ADMIN_KEY.encode()):
         raise HTTPException(status_code=401, detail='管理员密钥错误，或尚未在环境变量中设置 ADMIN_KEY。')
 
 
@@ -78,6 +78,7 @@ def meta():
 
 @app.get('/api/search')
 def search(q: str = '', category: str = '', language: str = '', limit: int = 50, offset: int = 0):
+    q = q[:200].strip().lstrip('@')
     limit = max(1, min(limit, 100)); offset = max(0, offset)
     clauses = ["status='approved'"]
     params = []
@@ -112,6 +113,9 @@ def submit_resource(item: ResourceIn):
     username = item.username.strip().lstrip('@')
     if not re.fullmatch(r'[A-Za-z0-9_]{4,64}', username):
         raise HTTPException(400, 'Telegram 用户名格式不正确。')
+    if username.lower() != url.split('/')[-1]:
+        raise HTTPException(400, '用户名与链接不一致。')
+    username = username.lower()
     now = datetime.now(timezone.utc).isoformat()
     try:
         with connect() as conn:
@@ -152,7 +156,7 @@ def export_csv(request: Request):
         rows = conn.execute('SELECT id,title,category,username,url,description,tags,language,status,created_at FROM resources ORDER BY id').fetchall()
     output = io.StringIO(); writer = csv.writer(output)
     writer.writerow(['id','title','category','username','url','description','tags','language','status','created_at'])
-    writer.writerows([tuple(r) for r in rows])
+    writer.writerows([tuple(('\'' + v if isinstance(v,str) and v.lstrip().startswith(('=', '+', '-', '@')) else v) for v in r) for r in rows])
     data = '\ufeff' + output.getvalue()
     return StreamingResponse(iter([data]), media_type='text/csv; charset=utf-8', headers={'Content-Disposition':'attachment; filename=tg_finder_resources.csv'})
 
