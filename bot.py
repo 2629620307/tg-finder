@@ -4,7 +4,7 @@ from collections import OrderedDict
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from app import search, CATEGORIES, connect
-from commercial import ads
+from commercial import ads, record_delivery
 from datetime import date, timedelta
 
 def api(method, **params):
@@ -25,7 +25,7 @@ def popular(query=None):
             db.execute("INSERT INTO bot_topics VALUES(?,?,1) ON CONFLICT(day,topic) DO UPDATE SET hits=hits+1",(date.today().isoformat(),query))
         return db.execute("SELECT topic,sum(hits) FROM bot_topics GROUP BY topic ORDER BY sum(hits) DESC LIMIT 6").fetchall()
 
-def reply(query):
+def reply(query, delivery=None):
     if query.startswith('/start') or query.startswith('/help'):
         return '欢迎使用 TG Finder。发送关键词搜索已审核的公开资源。\n/categories 分类 · /hot 热门分类 · /page 2 关键词 翻页'
     if query == '/hot':
@@ -55,6 +55,8 @@ def reply(query):
     sponsored = ads()['items']
     if sponsored:
         ad = sponsored[0]
+        if delivery is not None and 'id' in ad:
+            delivery.append(ad['id'])
         body += '\n\n【广告 / Sponsored】\n'+ad['title']+'\n'+ad['url']
     return body
 
@@ -112,14 +114,20 @@ def main():
                     query=callback_query(chat.get('id'),cb.get('data','')) if chat.get('type')=='private' else None
                     api('answerCallbackQuery',callback_query_id=cb['id'],text='' if query else '菜单已过期，请重新搜索')
                     if query:
-                        body=reply(query)
+                        delivered=[]
+                        body=reply(query,delivered)
                         api('sendMessage',chat_id=chat['id'],text=body,reply_markup=keyboard(chat['id'],query,body),disable_web_page_preview='true')
+                        for ad_id in delivered:
+                            record_delivery(ad_id)
                     continue
                 msg = update.get('message', {})
                 if msg.get('chat', {}).get('type') != 'private' or not msg.get('text'):
                     continue
-                body=reply(msg['text'])
+                delivered=[]
+                body=reply(msg['text'],delivered)
                 api('sendMessage', chat_id=msg['chat']['id'], text=body, reply_markup=keyboard(msg['chat']['id'],msg['text'],body), disable_web_page_preview='true')
+                for ad_id in delivered:
+                    record_delivery(ad_id)
         except Exception:
             logging.warning('Bot request failed; retrying in 30 seconds')
             time.sleep(30)
