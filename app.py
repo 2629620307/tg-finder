@@ -117,6 +117,8 @@ def collection_status():
                     out[key]=dict(row)
         if 'daily_publication' in tables:
             out['daily_publication']=[dict(r) for r in db.execute("SELECT day,published FROM daily_publication ORDER BY day DESC LIMIT 30")]
+        if 'daily_chinese_publication' in tables:
+            out['daily_chinese_publication']=[dict(r) for r in db.execute("SELECT day,published FROM daily_chinese_publication ORDER BY day DESC LIMIT 30")]
         out['languages']=[dict(r) for r in db.execute("SELECT language,status,count(*) AS count FROM resources GROUP BY language,status")]
         codes={'中文':'zh','英文':'en','日文':'ja','韩文':'ko','俄文':'ru','阿拉伯文':'ar','泰文':'th','越南文':'vi','不限':'und'}
         for row in out['languages']:
