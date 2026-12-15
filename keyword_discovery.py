@@ -20,7 +20,7 @@ def discover_wikidata():
     # One bounded query per invocation; no personal accounts.
     query = """SELECT DISTINCT ?name WHERE {
       ?item wdt:P3789 ?name; wdt:P31 ?type.
-      VALUES ?root { wd:Q43229 wd:Q87410555 wd:Q2001305 }
+      VALUES ?root { wd:Q43229 wd:Q2001305 }
       ?type wdt:P279* ?root.
       FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 }
     } ORDER BY ?name LIMIT 1000"""
@@ -32,8 +32,10 @@ def discover_wikidata():
         with connect() as db:
             enqueue(db,names)
         print('Wikidata candidate usernames:',len(names),flush=True)
+        return len(names)
     except Exception as exc:
         print('Wikidata discovery stopped:',type(exc).__name__,flush=True)
+        return None
 
 def main():
     init()
@@ -49,8 +51,14 @@ def main():
                 from itertools import islice
                 enqueue(db,[line.strip() for line in islice(source,10000)])
     print('Public seed and submission discovery queued', flush=True)
-    if os.getenv('ENABLE_WIKIDATA','0') == '1':
-        discover_wikidata()
+    if os.getenv('ENABLE_WIKIDATA','1') == '1':
+        # At most one attempt per day, including failures.
+        with connect() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS discovery_clock (source TEXT PRIMARY KEY, attempted INTEGER)')
+            cur=db.execute("INSERT INTO discovery_clock VALUES('wikidata',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted <= excluded.attempted-86400",(int(time.time()),))
+            due=cur.rowcount
+        if due:
+            discover_wikidata()
     endpoint = os.getenv('DISCOVERY_SEARCH_URL')
     if not endpoint:
         print('External keyword search disabled: public seed discovery remains enabled')
