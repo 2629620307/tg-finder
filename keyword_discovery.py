@@ -9,9 +9,15 @@ from collector_v7 import init, connect, enqueue
 DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias,tecnología,أخبار,تعليم,новости,образование'
 
 def main():
+    init()
+    # Operator-curated public usernames, plus user-submitted public channels.
+    with connect() as db:
+        enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr').split(','))
+        enqueue(db, [row[0] for row in db.execute("SELECT username FROM resources WHERE status='pending' AND category='频道' ORDER BY id DESC LIMIT 100")])
+    print('Public seed and submission discovery queued', flush=True)
     endpoint = os.getenv('DISCOVERY_SEARCH_URL')
     if not endpoint:
-        print('Keyword discovery disabled: no authorized search provider configured')
+        print('External keyword search disabled: public seed discovery remains enabled')
         return
     if urlsplit(endpoint).scheme != 'https':
         raise ValueError('HTTPS search endpoint required')
