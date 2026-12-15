@@ -211,11 +211,26 @@ def submit_resource(item: ResourceIn):
     return {'ok':True,'id':rid,'message':'提交成功，等待管理员审核后展示。'}
 
 @app.get('/api/admin/pending')
-def pending(request: Request, limit: int=100, offset: int=0):
+def pending(request: Request, limit: int=100, offset: int=0, chinese_only: bool=False):
     require_admin(request)
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END, created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
+        rows = conn.execute("SELECT * FROM resources WHERE status='pending' " + ("AND language='中文' " if chinese_only else "") + "ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END, created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
     return {'items':[dict(r)|{'review':suggest(r['title'],r['description'] or '',r['username'])} for r in rows]}
+
+class DirectoryImport(BaseModel):
+    links: str = Field(min_length=1,max_length=150000)
+
+@app.post('/api/admin/import-directory')
+def import_directory(item: DirectoryImport, request: Request):
+    require_admin(request)
+    from collector_v7 import init,enqueue
+    names=sorted(set(re.findall(r'https://t\.me/(?:s/)?([A-Za-z0-9_]{5,32})(?![A-Za-z0-9_])',item.links)))[:1000]
+    init()
+    with connect() as db:
+        before=db.execute("SELECT count(*) FROM discovery_queue").fetchone()[0]
+        enqueue(db,names,priority=1)
+        added=db.execute("SELECT count(*) FROM discovery_queue").fetchone()[0]-before
+    return {'candidates':len(names),'queued':added,'approved':0}
 
 class BatchReview(BaseModel):
     ids: list[int] = Field(min_length=1,max_length=100)
