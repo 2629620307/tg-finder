@@ -14,6 +14,17 @@ DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title='TG Finder', version='1.0.0', description='Telegram public resource directory MVP')
 
+@app.middleware('http')
+async def security_headers(request: Request, call_next):
+    response=await call_next(request)
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['X-Frame-Options']='DENY'
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['Permissions-Policy']='camera=(), microphone=(), geolocation=()'
+    if request.url.path.startswith('/api/admin'):
+        response.headers['Cache-Control']='no-store'
+    return response
+
 CATEGORIES = ['频道', '群组', '机器人', '工具', '资讯', '其他']
 
 
