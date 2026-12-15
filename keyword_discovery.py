@@ -1,7 +1,7 @@
 """Optional keyword discovery using an operator-authorized JSON search API.
 Endpoint must return {"items":[{"url":"https://t.me/publicname"}]}.
 """
-import os, json, time
+import os, json, time, re
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from collector_v7 import init, connect, enqueue
@@ -11,6 +11,29 @@ DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias
 def wikimedia_seeds():
     # Public project group identifiers only; no personal accounts or private invitations.
     return ['wikipedia_zh_n']
+
+def wikidata_names(data):
+    return sorted({v.lower() for row in data.get('results',{}).get('bindings',[])
+        if isinstance(v:=row.get('name',{}).get('value'),str) and re.fullmatch(r'[A-Za-z0-9_]{4,32}',v)})
+
+def discover_wikidata():
+    # One bounded query per invocation; no personal accounts.
+    query = """SELECT DISTINCT ?name WHERE {
+      ?item wdt:P3789 ?name; wdt:P31 ?type.
+      VALUES ?root { wd:Q43229 wd:Q87410555 wd:Q2001305 }
+      ?type wdt:P279* ?root.
+      FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 }
+    } ORDER BY ?name LIMIT 1000"""
+    url='https://query.wikidata.org/sparql?'+urlencode({'query':query,'format':'json'})
+    req=Request(url,headers={'Accept':'application/sparql-results+json','User-Agent':'TGFinder/1.0 (https://github.com/2629620307/tg-finder)'})
+    try:
+        with urlopen(req,timeout=45) as response:
+            names=wikidata_names(json.loads(response.read(2000000)))
+        with connect() as db:
+            enqueue(db,names)
+        print('Wikidata candidate usernames:',len(names),flush=True)
+    except Exception as exc:
+        print('Wikidata discovery stopped:',type(exc).__name__,flush=True)
 
 def main():
     init()
@@ -26,6 +49,8 @@ def main():
                 from itertools import islice
                 enqueue(db,[line.strip() for line in islice(source,10000)])
     print('Public seed and submission discovery queued', flush=True)
+    if os.getenv('ENABLE_WIKIDATA','0') == '1':
+        discover_wikidata()
     endpoint = os.getenv('DISCOVERY_SEARCH_URL')
     if not endpoint:
         print('External keyword search disabled: public seed discovery remains enabled')
