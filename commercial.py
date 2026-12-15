@@ -1,0 +1,55 @@
+"""Commercial management API: manually reviewed sponsored listings."""
+from datetime import datetime, timezone
+from fastapi import APIRouter, Request, HTTPException
+from pydantic import BaseModel, Field
+from app import connect, require_admin
+router = APIRouter()
+
+def init_ads():
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS ads (
+          id INTEGER PRIMARY KEY, resource_id INTEGER NOT NULL,
+          label TEXT NOT NULL, expires TEXT NOT NULL, active INTEGER DEFAULT 0)""")
+
+class AdIn(BaseModel):
+    resource_id: int
+    label: str = Field(min_length=1,max_length=80)
+    expires: datetime
+
+@router.post('/api/admin/ads')
+def create_ad(item: AdIn, request: Request):
+    require_admin(request)
+    if item.expires.tzinfo is None or item.expires <= datetime.now(timezone.utc):
+        raise HTTPException(400,'Invalid expiry')
+    init_ads()
+    with connect() as db:
+        if not db.execute("SELECT id FROM resources WHERE id=? AND status='approved'",(item.resource_id,)).fetchone():
+            raise HTTPException(400,'Resource must be approved')
+        cur=db.execute("INSERT INTO ads(resource_id,label,expires,active) VALUES(?,?,?,1)",
+            (item.resource_id,item.label,item.expires.astimezone(timezone.utc).isoformat()))
+        return {'id':cur.lastrowid}
+
+@router.delete('/api/admin/ads/{ad_id}')
+def disable_ad(ad_id: int, request: Request):
+    require_admin(request)
+    init_ads()
+    with connect() as db:
+        db.execute('UPDATE ads SET active=0 WHERE id=?',(ad_id,))
+    return {'ok':True}
+
+@router.get('/api/ads')
+def ads():
+    init_ads()
+    with connect() as db:
+        rows=db.execute("""SELECT a.id,a.label,r.title,r.url FROM ads a JOIN resources r
+            ON r.id=a.resource_id WHERE a.active=1 AND a.expires>? AND r.status='approved'
+            ORDER BY a.id DESC LIMIT 5""",(datetime.now(timezone.utc).isoformat(),)).fetchall()
+        return {'items':[dict(row)|{'sponsored':True} for row in rows]}
+
+@router.get('/api/admin/stats')
+def stats(request: Request):
+    require_admin(request)
+    init_ads()
+    with connect() as db:
+        return {'resources':{r[0]:r[1] for r in db.execute('SELECT status,count(*) FROM resources GROUP BY status')},
+                'active_ads':db.execute('SELECT count(*) FROM ads WHERE active=1 AND expires>?',(datetime.now(timezone.utc).isoformat(),)).fetchone()[0]}
