@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.parse import urlsplit
 from html.parser import HTMLParser
-from review import suggest,auto_review
+from review import suggest,auto_review,reconsider
 
 DB_PATH = Path(os.getenv('DATABASE_PATH', '/app/data/tg_finder.db'))
 LIMIT = 50
@@ -56,7 +56,8 @@ def store(username, parser):
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
-            auto_review(conn,username,title,description)
+            if not reconsider(conn,username,title,description):
+                auto_review(conn,username,title,description)
             return False
         advice=suggest(title,description,username)
         conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '频道', username, 'https://t.me/'+username, description[:500], '自动采集', advice['language'], 'pending', now, now))
