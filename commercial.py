@@ -89,3 +89,45 @@ def delivery_stats(request: Request):
     with connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS ad_delivery(ad_id INTEGER PRIMARY KEY, deliveries INTEGER NOT NULL)")
         return {'items':[dict(r) for r in db.execute("SELECT * FROM ad_delivery ORDER BY deliveries DESC LIMIT 200")]}
+
+class AdRequestIn(BaseModel):
+    resource_id: int
+    days: int = Field(ge=1,le=30)
+
+def init_requests(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS ad_requests(
+        id INTEGER PRIMARY KEY, resource_id INTEGER NOT NULL, days INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL)""")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_pending_ad ON ad_requests(resource_id) WHERE status='pending'")
+
+@router.post('/api/ad-requests')
+def request_ad(item: AdRequestIn):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        init_requests(db)
+        if not db.execute("SELECT 1 FROM resources WHERE id=? AND status='approved'",(item.resource_id,)).fetchone():
+            raise HTTPException(400,'Resource must be approved')
+        if db.execute("SELECT count(*) FROM ad_requests WHERE status='pending'").fetchone()[0]>=200:
+            raise HTTPException(429,'Request queue full')
+        if db.execute("SELECT 1 FROM ad_requests WHERE resource_id=? AND status='pending'",(item.resource_id,)).fetchone():
+            raise HTTPException(409,'Request already pending')
+        cur=db.execute("INSERT INTO ad_requests(resource_id,days,created) VALUES(?,?,?)",(item.resource_id,item.days,datetime.now(timezone.utc).isoformat()))
+        return {'id':cur.lastrowid,'status':'pending'}
+
+@router.get('/api/admin/ad-requests')
+def ad_requests(request: Request):
+    require_admin(request)
+    with connect() as db:
+        init_requests(db)
+        return {'items':[dict(r) for r in db.execute("SELECT * FROM ad_requests WHERE status='pending' ORDER BY id LIMIT 200")]}
+
+@router.post('/api/admin/ad-requests/{request_id}/resolve')
+def resolve_request(request_id: int, request: Request, accepted: bool=False):
+    require_admin(request)
+    with connect() as db:
+        init_requests(db)
+        cur=db.execute("UPDATE ad_requests SET status=? WHERE id=? AND status='pending'",('accepted' if accepted else 'rejected',request_id))
+        if not cur.rowcount:
+            raise HTTPException(404,'Pending request not found')
+    # Acceptance is not payment confirmation and never activates an ad.
+    return {'ok':True}
