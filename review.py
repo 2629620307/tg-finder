@@ -7,8 +7,12 @@ def suggest(title,description,username):
     s=unicodedata.normalize('NFKC',title+' '+description)
     scripts=[('中文',r'[\u3400-\u9fff]'),('日文',r'[\u3040-\u30ff]'),('韩文',r'[\uac00-\ud7af]'),('俄文',r'[\u0400-\u04ff]'),('阿拉伯文',r'[\u0600-\u06ff]'),('泰文',r'[\u0e00-\u0e7f]')]
     language='不限'
-    for label,pattern in scripts:
-        if re.search(pattern,s): language=label
+    clean=re.sub(r'https?://\S+|@\w+','',s)
+    letters=sum(ch.isalpha() for ch in clean)
+    counts=[(label,len(re.findall(pattern,clean))) for label,pattern in scripts]
+    label,n=max(counts,key=lambda item:item[1])
+    if re.search(r'[\u3040-\u30ff]',clean): language='日文'
+    elif n>=3 and n/max(1,letters)>=0.35: language=label
     if language=='不限' and re.search(r'[ăâđêôơư]',s,re.I): language='越南文'
     # Latin script alone cannot establish English or Malay.
     if language=='不限' and re.search(r'\b(the|and|with|official|news)\b',s,re.I): language='英文'
