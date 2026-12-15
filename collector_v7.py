@@ -47,10 +47,10 @@ def main():
         enqueue(db, [r[0] for r in db.execute(
             "SELECT username FROM resources WHERE status='approved' AND category='频道'")])
         init_audit(db)
-        db.execute("CREATE TABLE IF NOT EXISTS language_recheck(id INTEGER PRIMARY KEY)")
-        for rid,title,description,username in db.execute("SELECT id,title,description,username FROM resources WHERE status IN ('pending','approved') AND id NOT IN (SELECT id FROM language_recheck) ORDER BY id LIMIT 500").fetchall():
+        db.execute("CREATE TABLE IF NOT EXISTS language_recheck_v2(id INTEGER PRIMARY KEY)")
+        for rid,title,description,username in db.execute("SELECT id,title,description,username FROM resources WHERE status IN ('pending','approved') AND id NOT IN (SELECT id FROM language_recheck_v2) ORDER BY id LIMIT 500").fetchall():
             db.execute("UPDATE resources SET language=? WHERE id=?",(suggest(title,description or '',username)['language'],rid))
-            db.execute("INSERT INTO language_recheck VALUES(?)",(rid,))
+            db.execute("INSERT INTO language_recheck_v2 VALUES(?)",(rid,))
         db.execute("CREATE TABLE IF NOT EXISTS historical_recheck(username TEXT PRIMARY KEY)")
         for (name,) in db.execute("SELECT username FROM resources WHERE status='pending' AND category IN ('频道','群组') AND username NOT IN (SELECT username FROM historical_recheck) ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END,id LIMIT 500").fetchall():
             if not normalize(name): continue
@@ -97,7 +97,7 @@ def main():
                         auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                 with connect() as db:
                     if parser is not None:
-                        enqueue(db, sorted(parser.links - {name})[:50], priority=int(bool(re.search(r"[\u3400-\u9fff]", parser.meta.get("og:title","")+" "+parser.meta.get("og:description","")))))
+                        enqueue(db, sorted(parser.links - {name})[:50], priority=int(suggest(parser.meta.get('og:title',''),parser.meta.get('og:description',''),name)['language']=='中文'))
                         db.execute("INSERT OR REPLACE INTO discovery_health VALUES (?,0,?)", (name, now))
                         db.execute("UPDATE discovery_queue SET due=?,failures=0 WHERE username=?", (now+86400,name))
                     else:
