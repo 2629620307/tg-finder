@@ -6,7 +6,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from collector_v7 import init, connect, enqueue
 
-DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias,tecnología,أخبار,تعليم,новости,образование,旅行資訊,越南,马来西亚,tin tức,công nghệ,berita,teknologi,ข่าว,การศึกษา,ニュース,教育,뉴스,교육,actualités,technologie,Nachrichten,Bildung,notícias,educação'
+DEFAULT = '中文新闻,華人新聞,科技资讯,科技資訊,中文学习,中文學習,马来西亚华人,馬來西亞華人,新加坡华人,新加坡華人,越南华人,越南華人,泰国华人,泰國華人,柬埔寨华人,柬埔寨華人,印尼华人,印尼華人,海外华人,海外華人,中文频道,中文頻道,中文群组,中文群組,旅行攻略,开源软件,開源軟體,中文教育,news,technology,travel,education,noticias,berita,tin tức,ข่าว,ニュース,교육,actualités,Nachrichten'
 
 def wikimedia_seeds():
     # Public project group identifiers only; no personal accounts or private invitations.
@@ -45,7 +45,7 @@ def main():
     init()
     # Operator-curated public usernames, plus user-submitted public channels.
     with connect() as db:
-        enqueue(db, wikimedia_seeds())
+        enqueue(db, wikimedia_seeds(), priority=1)
         enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr,telegramitalia,telegramde,telegramarabic,telegramkr').split(','))
         enqueue(db, [row[0] for row in db.execute("SELECT username FROM resources WHERE status='pending' AND category='频道' ORDER BY id DESC LIMIT 100")])
         # Import operator-provided, permissioned public usernames from a local file.
@@ -84,7 +84,7 @@ def main():
                 if u.scheme=='https' and u.hostname=='t.me':
                     names.append(u.path.strip('/').removeprefix('s/').split('/')[0])
             with connect() as db:
-                enqueue(db,names)
+                enqueue(db,names, priority=int(bool(re.search(r'[\u3400-\u9fff]',term))))
         except Exception:
             print('Search provider failed; stopping discovery')
             break
