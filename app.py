@@ -1,4 +1,4 @@
-import os, sqlite3, csv, io, re, hmac
+import os, sqlite3, csv, io, re, hmac, time, json
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
@@ -95,6 +95,22 @@ def meta():
         categories = [dict(name=c, count=conn.execute("SELECT COUNT(*) FROM resources WHERE status='approved' AND category=?", (c,)).fetchone()[0]) for c in CATEGORIES]
     return {'name':'TG Finder', 'version':'1.0.0', 'total':total, 'categories':categories}
 
+@app.get('/api/collection-status')
+def collection_status():
+    with connect() as db:
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        out={'approved':db.execute("SELECT count(*) FROM resources WHERE status='approved'").fetchone()[0],
+             'pending':db.execute("SELECT count(*) FROM resources WHERE status='pending'").fetchone()[0]}
+        if 'discovery_queue' in tables:
+            out['queue_total']=db.execute("SELECT count(*) FROM discovery_queue").fetchone()[0]
+            out['queue_due']=db.execute("SELECT count(*) FROM discovery_queue WHERE due<=?",(time.time(),)).fetchone()[0]
+        for table,key in [('wikidata_summary','wikidata'),('collector_summary','collector')]:
+            if table in tables:
+                row=db.execute(f'SELECT * FROM {table} WHERE id=1').fetchone()
+                if row:
+                    out[key]=dict(row)
+        return out
+
 @app.get('/api/search')
 def search(q: str = '', category: str = '', language: str = '', limit: int = 50, offset: int = 0):
     q = q[:200].strip().lstrip('@')
@@ -153,10 +169,10 @@ def submit_resource(item: ResourceIn):
     return {'ok':True,'id':rid,'message':'提交成功，等待管理员审核后展示。'}
 
 @app.get('/api/admin/pending')
-def pending(request: Request):
+def pending(request: Request, limit: int=100, offset: int=0):
     require_admin(request)
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY created_at ASC").fetchall()
+        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
     return {'items':[dict(r) for r in rows]}
 
 @app.post('/api/admin/{resource_id}/approve')
