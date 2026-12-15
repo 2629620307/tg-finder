@@ -10,7 +10,7 @@ DEFAULT = '中文新闻,華人新聞,科技资讯,科技資訊,中文学习,中�
 
 # Public directory candidates, not an institutional trust allowlist.
 # Sources: github.com/5icorgi/telegram-cn-list and chanscout.com/topics/chinese-news-channels/
-CHINESE_SEEDS = ('sspai','solidot','jike_collection','ce_observe','readhub_me','zaobaosg','enanyang','rthk_new_c','theinitiumnews','et_today','sspai_group','coderzh','rust_zh','zaobao_sg','tgtcn','tgtcm')
+CHINESE_SEEDS = ('sspai','solidot','jike_collection','ce_observe','readhub_me','zaobaosg','enanyang','rthk_new_c','theinitiumnews','et_today','sspai_group','coderzh','rust_zh','zaobao_sg','tgtcn','tgtcm','pythonzh','cpluspluszh','golangcn','safe2you','emacs_usr','weekly_books','lianshufa','xueshufa','wikipedia_zh_patrol')
 
 def wikimedia_seeds():
     # Public project group identifiers only; no personal accounts or private invitations.
@@ -51,14 +51,15 @@ def directory_names(body):
 def import_public_directory():
     with connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
-        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory_v2',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
+        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory_v3',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
     if not due: return
     count=added=0
     error=''
     try:
-        url='https://raw.githubusercontent.com/5icorgi/telegram-cn-list/HEAD/README.md'
+        url='https://raw.githubusercontent.com/SomesOver/Telegram/main/README.md'
         with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
             names=directory_names(response.read(500000).decode('utf-8'))
+        names=sorted(set(names+['pythonzh','cpluspluszh','golangcn','safe2you','emacs_usr','weekly_books','lianshufa','xueshufa','wikipedia_zh_patrol']))
         with connect() as db:
             before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
             enqueue(db,names,priority=1)
