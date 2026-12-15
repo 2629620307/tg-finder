@@ -6,11 +6,11 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from collector_v7 import init, connect, enqueue
 
-DEFAULT = '中文新闻,華人新聞,科技资讯,科技資訊,中文学习,中文學習,马来西亚华人,馬來西亞華人,新加坡华人,新加坡華人,越南华人,越南華人,泰国华人,泰國華人,柬埔寨华人,柬埔寨華人,印尼华人,印尼華人,海外华人,海外華人,中文频道,中文頻道,中文群组,中文群組,旅行攻略,开源软件,開源軟體,中文教育,news,technology,travel,education,noticias,berita,tin tức,ข่าว,ニュース,교육,actualités,Nachrichten'
+DEFAULT = '中文新闻,華人新聞,科技资讯,科技資訊,中文学习,中文學習,马来西亚华人,馬來西亞華人,新加坡华人,新加坡華人,越南华人,越南華人,泰国华人,泰國華人,柬埔寨华人,柬埔寨華人,印尼华人,印尼華人,海外华人,海外華人,中文频道,中文頻道,中文群组,中文群組,旅行攻略,旅遊攻略,东南亚生活,東南亞生活,华人商业,華人商業,开源软件,開源軟體,中文教育,news,technology,travel,education,noticias,berita,tin tức,ข่าว,ニュース,교육,actualités,Nachrichten'
 
 # Public directory candidates, not an institutional trust allowlist.
 # Sources: github.com/5icorgi/telegram-cn-list and chanscout.com/topics/chinese-news-channels/
-CHINESE_SEEDS = ('sspai','solidot','jike_collection','ce_observe','readhub_me','zaobaosg','enanyang','rthk_new_c','theinitiumnews','et_today','sspai_group','coderzh','rust_zh')
+CHINESE_SEEDS = ('sspai','solidot','jike_collection','ce_observe','readhub_me','zaobaosg','enanyang','rthk_new_c','theinitiumnews','et_today','sspai_group','coderzh','rust_zh','zaobao_sg','tgtcn','tgtcm')
 
 def wikimedia_seeds():
     # Public project group identifiers only; no personal accounts or private invitations.
