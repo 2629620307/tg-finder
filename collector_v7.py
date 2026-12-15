@@ -62,8 +62,8 @@ def main():
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
-                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, due, username LIMIT ?",
-                                   (time.time(), int(checked < budget*0.7), min(workers, budget-checked))).fetchall()
+                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 WHEN NOT ? AND NOT EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, due, username LIMIT ?",
+                                   (time.time(), int(checked % 10 < 7), int(checked % 10 < 7), min(workers, budget-checked))).fetchall()
             if not batch:
                 break
             results = list(pool.map(inspect, [r[0] for r in batch]))
@@ -84,7 +84,7 @@ def main():
                         auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                 with connect() as db:
                     if parser is not None:
-                        enqueue(db, parser.links, priority=int(bool(re.search(r"[\u3400-\u9fff]", parser.meta.get("og:title","")+" "+parser.meta.get("og:description","")))))
+                        enqueue(db, sorted(parser.links - {name})[:50], priority=int(bool(re.search(r"[\u3400-\u9fff]", parser.meta.get("og:title","")+" "+parser.meta.get("og:description","")))))
                         db.execute("INSERT OR REPLACE INTO discovery_health VALUES (?,0,?)", (name, now))
                         db.execute("UPDATE discovery_queue SET due=?,failures=0 WHERE username=?", (now+86400,name))
                     else:
