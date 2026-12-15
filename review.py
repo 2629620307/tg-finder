@@ -46,3 +46,9 @@ def reconsider(db,username,title,description):
     db.execute("INSERT OR IGNORE INTO review_hold VALUES(?)",(username,))
     return bool(db.execute("UPDATE resources SET status='pending' WHERE username=? AND status='approved'",(username,)).rowcount)
 
+
+def publish_public(db,username,title,description):
+    """Only called after fresh public preview and canonical metadata refresh."""
+    if not title.strip() or suggest(title,description,username)['risk']: return False
+    init_audit(db)
+    return bool(db.execute("UPDATE resources SET status='approved',updated_at=? WHERE lower(username)=? AND url=? AND status='pending' AND NOT EXISTS (SELECT 1 FROM review_hold WHERE username=?)",(datetime.now(timezone.utc).isoformat(),username,'https://t.me/'+username,username)).rowcount)
