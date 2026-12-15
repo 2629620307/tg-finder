@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
-from review import suggest
+from review import suggest,init_audit
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv('DATABASE_PATH', str(BASE / 'data' / 'tg_finder.db')))
@@ -61,6 +61,8 @@ def init_search_index():
 
 init_db()
 init_search_index()
+with connect() as db:
+    init_audit(db)
 
 class ResourceIn(BaseModel):
     title: str = Field(min_length=2, max_length=100)
@@ -111,6 +113,33 @@ def collection_status():
                 if row:
                     out[key]=dict(row)
         return out
+
+@app.get('/api/admin/review-events')
+def review_events(request: Request):
+    require_admin(request)
+    with connect() as db:
+        return {'items':[dict(r) for r in db.execute("SELECT * FROM review_events ORDER BY id DESC LIMIT 100")]}
+
+@app.post('/api/admin/review-events/{event_id}/undo')
+def undo_review(event_id: int, request: Request):
+    require_admin(request)
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute("SELECT * FROM review_events WHERE id=? AND new_status='approved'",(event_id,)).fetchone()
+        if not row or db.execute("SELECT max(id) FROM review_events WHERE resource_id=?",(row['resource_id'],)).fetchone()[0]!=event_id:
+            raise HTTPException(409,'Only the latest approval can be undone')
+        cur=db.execute("UPDATE resources SET status='pending' WHERE id=? AND status='approved'",(row['resource_id'],))
+        if not cur.rowcount: raise HTTPException(409,'Resource changed')
+        db.execute("INSERT OR IGNORE INTO review_hold VALUES(?)",(row['username'],))
+    return {'ok':True}
+
+@app.get('/api/admin/growth')
+def growth(request: Request):
+    require_admin(request)
+    with connect() as db:
+        return {'daily':[dict(r) for r in db.execute("""SELECT substr(happened,1,10) AS day,
+          sum(new_status='approved') AS approvals,sum(old_status='approved' AND new_status<>'approved') AS removals
+          FROM review_events GROUP BY day ORDER BY day DESC LIMIT 30""")]}
 
 @app.get('/api/search')
 def search(q: str = '', category: str = '', language: str = '', limit: int = 50, offset: int = 0):
