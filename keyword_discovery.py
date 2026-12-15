@@ -53,6 +53,12 @@ DIRECTORIES = {
     'itgoyo': 'https://raw.githubusercontent.com/itgoyo/TelegramGroup/master/README.md',
 }
 
+def quality_names(body):
+    # Directory labels are hints, not proof of language or safety.
+    positive=re.compile(r'开源|開源|编程|程式|科技|教育|学习|學習|语言|語言|新闻|新聞|旅行|旅遊|摄影|攝影|数学|數學|Linux|Python',re.I)
+    negative=re.compile(r'博彩|赌博|賭博|色情|成人|诈骗|詐騙|盗版|盜版|破解|账号交易|帳號交易')
+    return sorted({name for line in body.splitlines() if positive.search(line) and not negative.search(line) for name in directory_names(line)})[:1000]
+
 def import_public_directory():
     for source,url in DIRECTORIES.items():
         with connect() as db:
@@ -64,12 +70,15 @@ def import_public_directory():
         error=''
         try:
             with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
-                names=directory_names(response.read(500000).decode('utf-8'))
+                body=response.read(500000).decode('utf-8')
+                names=directory_names(body)
+                preferred=quality_names(body)
             count=len(names)
             if not count: error='empty_directory'
             with connect() as db:
                 before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
-                enqueue(db,names,priority=1)
+                enqueue(db,names)
+                enqueue(db,preferred,priority=1)
                 added=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]-before
         except Exception as exc:
             error=type(exc).__name__+':'+str(getattr(exc,'code',''))
