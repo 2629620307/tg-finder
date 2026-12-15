@@ -20,6 +20,12 @@ def backup():
     except Exception:
         target.unlink(missing_ok=True)
         raise
+    # Keep a bounded number of verified snapshots to limit disk consumption.
+    keep=max(1,min(30,int(os.getenv('BACKUP_KEEP','2'))))
+    snapshots=sorted(folder.glob('tg-*.sqlite'),reverse=True)
+    for old in snapshots[keep:]:
+        if old.is_file() and not old.is_symlink():
+            old.unlink()
     return target
 
 if __name__=='__main__':
