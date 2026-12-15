@@ -65,6 +65,9 @@ def main():
             if db.execute("SELECT 1 FROM resources WHERE username=? AND status='pending' AND tags='自动采集'",(name,)).fetchone():
                 if db.execute("INSERT OR IGNORE INTO institution_recheck VALUES(?)",(name,)).rowcount:
                     db.execute("UPDATE discovery_queue SET due=? WHERE username=? AND failures=0",(time.time()-1,name))
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS collector_heartbeat(id INTEGER PRIMARY KEY, state TEXT, checked INTEGER, budget INTEGER, updated REAL)")
+        db.execute("INSERT OR REPLACE INTO collector_heartbeat VALUES(1,'running',0,?,?)",(budget,time.time()))
     checked = added = 0
     auto_approved=0
     trusted_checked=0
@@ -104,6 +107,8 @@ def main():
                         if code in (404, 410):
                             db.execute("""INSERT INTO discovery_health VALUES (?,1,?)
                                 ON CONFLICT(username) DO UPDATE SET missing=missing+1,checked=excluded.checked""",(name,now))
+            with connect() as db:
+                db.execute("UPDATE collector_heartbeat SET checked=?,updated=? WHERE id=1",(checked,time.time()))
             if blocked:
                 print('Provider restricted requests; stopping this run.', flush=True)
                 break
@@ -112,6 +117,7 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS collector_summary (id INTEGER PRIMARY KEY CHECK(id=1), checked INTEGER, added INTEGER, errors TEXT, finished REAL)")
         db.execute('CREATE TABLE IF NOT EXISTS institution_summary (id INTEGER PRIMARY KEY, configured INTEGER, checked INTEGER, approved INTEGER, finished REAL)')
         db.execute('INSERT OR REPLACE INTO institution_summary VALUES(1,?,?,?,?)',(len(names),trusted_checked,auto_approved,time.time()))
+        db.execute("UPDATE collector_heartbeat SET state='finished',checked=?,updated=? WHERE id=1",(checked,time.time()))
         import json
         db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(errors),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
