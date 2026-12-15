@@ -1,5 +1,5 @@
 """Commercial management API: manually reviewed sponsored listings."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 from app import connect, require_admin
@@ -119,7 +119,7 @@ def ad_requests(request: Request):
     require_admin(request)
     with connect() as db:
         init_requests(db)
-        return {'items':[dict(r) for r in db.execute("SELECT * FROM ad_requests WHERE status='pending' ORDER BY id LIMIT 200")]}
+        return {'items':[dict(r) for r in db.execute("SELECT * FROM ad_requests WHERE status IN ('pending','accepted','paid') ORDER BY id DESC LIMIT 200")]}
 
 @router.post('/api/admin/ad-requests/{request_id}/resolve')
 def resolve_request(request_id: int, request: Request, accepted: bool=False):
@@ -149,14 +149,18 @@ def record_payment(request_id: int, item: PaymentRecord, request: Request):
         db.execute("""CREATE TABLE IF NOT EXISTS ad_payments(
             request_id INTEGER PRIMARY KEY, reference TEXT UNIQUE NOT NULL,
             amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, recorded TEXT NOT NULL)""")
-        row=db.execute("SELECT status FROM ad_requests WHERE id=?",(request_id,)).fetchone()
+        row=db.execute("SELECT status,resource_id,days FROM ad_requests WHERE id=?",(request_id,)).fetchone()
         if not row or row[0]!='accepted':
             raise HTTPException(409,'Only accepted unpaid requests can be recorded')
         if db.execute("SELECT 1 FROM ad_payments WHERE reference=? OR request_id=?",(item.reference,request_id)).fetchone():
             raise HTTPException(409,'Payment already recorded')
+        if not db.execute("SELECT 1 FROM resources WHERE id=? AND status='approved'",(row[1],)).fetchone():
+            raise HTTPException(409,'Resource no longer approved')
+        expires=(datetime.now(timezone.utc)+timedelta(days=row[2])).isoformat()
+        ad=db.execute("INSERT INTO ads(resource_id,label,expires,active) VALUES(?,?,?,1)",(row[1],'赞助推广',expires))
         db.execute("INSERT INTO ad_payments VALUES(?,?,?,?,?)",(request_id,item.reference,item.amount_minor,item.currency,datetime.now(timezone.utc).isoformat()))
         db.execute("UPDATE ad_requests SET status='paid' WHERE id=?",(request_id,))
-    return {'status':'paid','activated':False}
+    return {'status':'paid','activated':True,'ad_id':ad.lastrowid,'expires':expires}
 
 @router.get('/api/admin/revenue')
 def revenue(request: Request):
