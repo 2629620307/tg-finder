@@ -64,7 +64,7 @@ def import_public_directory():
         with connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
             db.execute("CREATE TABLE IF NOT EXISTS directory_sources(source TEXT PRIMARY KEY,candidates INTEGER,inserted INTEGER,error TEXT,finished REAL)")
-            due=db.execute("INSERT INTO discovery_clock VALUES(?,?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",('directory_v13_'+source,int(time.time()))).rowcount
+            due=db.execute("INSERT INTO discovery_clock VALUES(?,?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",('directory_v18_'+source,int(time.time()))).rowcount
         if not due: continue
         count=added=0
         error=''
@@ -78,6 +78,7 @@ def import_public_directory():
             with connect() as db:
                 before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
                 enqueue(db,names)
+                db.executemany('DELETE FROM discovery_priority WHERE username=? AND username NOT IN (SELECT username FROM resources WHERE language=\'中文\')',[(n,) for n in set(names)-set(preferred)-set(CHINESE_SEEDS)])
                 enqueue(db,preferred,priority=1)
                 added=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]-before
         except Exception as exc:
