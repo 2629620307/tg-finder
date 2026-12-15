@@ -53,3 +53,27 @@ def stats(request: Request):
     with connect() as db:
         return {'resources':{r[0]:r[1] for r in db.execute('SELECT status,count(*) FROM resources GROUP BY status')},
                 'active_ads':db.execute('SELECT count(*) FROM ads WHERE active=1 AND expires>?',(datetime.now(timezone.utc).isoformat(),)).fetchone()[0]}
+
+@router.get('/api/admin/ads')
+def list_ads(request: Request):
+    require_admin(request)
+    init_ads()
+    with connect() as db:
+        return {'items':[dict(row) for row in db.execute('SELECT * FROM ads ORDER BY id DESC LIMIT 200')]}
+
+@router.get('/api/admin/resources')
+def list_resources(request: Request, status: str = 'approved', offset: int = 0):
+    require_admin(request)
+    with connect() as db:
+        return {'items':[dict(row) for row in db.execute(
+            'SELECT id,title,url,status FROM resources WHERE status=? ORDER BY id DESC LIMIT 100 OFFSET ?',
+            (status,max(0,offset)))]}
+
+@router.post('/api/admin/resources/{resource_id}/restore')
+def restore(resource_id: int, request: Request):
+    require_admin(request)
+    with connect() as db:
+        cur=db.execute("UPDATE resources SET status='pending' WHERE id=? AND status='unavailable'",(resource_id,))
+        if not cur.rowcount:
+            raise HTTPException(404,'Unavailable resource not found')
+    return {'ok':True}
