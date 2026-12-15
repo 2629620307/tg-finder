@@ -22,8 +22,11 @@ class PageParser(HTMLParser):
         self.group = False
         self.extra = False
         self.extra_text = ''
+        self.samples = []
+        self.sample_depth = 0
     def handle_starttag(self, tag, attrs):
         data = dict(attrs)
+        if tag=='div' and (self.sample_depth or 'tgme_widget_message_text' in data.get('class','').split()): self.sample_depth+=1
         if tag == 'meta' and data.get('property'):
             self.meta[data['property']] = data.get('content', '')
         if 'tgme_channel_info_header_title' in data.get('class', '').split():
@@ -40,8 +43,10 @@ class PageParser(HTMLParser):
 
     def handle_data(self,data):
         if self.extra: self.extra_text += data
+        if self.sample_depth and len(self.samples)<200: self.samples.append(data[:500])
     def handle_endtag(self,tag):
         if tag=='div' and self.extra: self.extra=False
+        if tag=='div' and self.sample_depth: self.sample_depth-=1
 
 def fetch(username):
     request = Request('https://t.me/s/' + username, headers={'User-Agent':'TGFinder/2.0'})
@@ -67,18 +72,20 @@ def store(username, parser):
     description = parser.meta.get('og:description', '').strip()
     if not title or not (parser.channel or parser.group):
         return False
+    sample=' '.join(parser.samples)[:8000]
+    language=suggest('',sample,username)['language'] if len(sample)>=100 else suggest(title,description,username)['language']
     now = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
         conn.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
         if conn.execute("SELECT 1 FROM deleted_handles WHERE username=?",(username.lower(),)).fetchone(): return False
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
-            conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE lower(username)=? AND url=?",(title[:100],description[:500],suggest(title,description,username)['language'],'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
+            conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE lower(username)=? AND url=?",(title[:100],description[:500],language,'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
             if not reconsider(conn,username,title,description):
                 publish_public(conn,username,title,description)
             return False
         advice=suggest(title,description,username)
-        conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '群组' if parser.group else '频道', username, 'https://t.me/'+username, description[:500], '自动采集', advice['language'], 'pending', now, now))
+        conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '群组' if parser.group else '频道', username, 'https://t.me/'+username, description[:500], '自动采集', language, 'pending', now, now))
         publish_public(conn,username,title,description)
     return True
 
