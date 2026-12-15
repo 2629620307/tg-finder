@@ -71,6 +71,7 @@ def store(username, parser):
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
+            conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE username=? AND url=? AND tags='自动采集'",(title[:100],description[:500],suggest(title,description,username)['language'],'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
             if not reconsider(conn,username,title,description) and not parser.group:
                 auto_review(conn,username,title,description)
             return False
