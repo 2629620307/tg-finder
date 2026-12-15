@@ -18,7 +18,7 @@ def api(method, **params):
 def popular(query=None):
     with connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS bot_topics(day TEXT, topic TEXT, hits INTEGER, PRIMARY KEY(day,topic))")
-        db.execute("DELETE FROM bot_topics WHERE day<?", ((date.today()-timedelta(days=7)).isoformat(),))
+        db.execute("DELETE FROM bot_topics WHERE day<?", ((date.today()-timedelta(days=6)).isoformat(),))
         # Only count fixed public topics; never store arbitrary user queries or IDs.
         if query in CATEGORIES:
             db.execute("INSERT INTO bot_topics VALUES(?,?,1) ON CONFLICT(day,topic) DO UPDATE SET hits=hits+1",(date.today().isoformat(),query))
@@ -32,25 +32,25 @@ def reply(query):
     if query == '/categories':
         return '分类搜索：发送 /cat 频道 或 /cat 群组 关键词\n' + ' / '.join(CATEGORIES)
     category = ''
+    page = 1
+    if query.startswith('/page '):
+        parts = query.split(maxsplit=2)
+        if len(parts)<3 or not parts[1].isascii() or not parts[1].isdigit() or len(parts[1])>4:
+            return '用法：/page 2 Telegram'
+        page = max(1,min(100,int(parts[1])))
+        query = parts[2]
     if query.startswith('/cat '):
         parts = query.split(maxsplit=2)
         category = parts[1]
         if category not in CATEGORIES:
             return '分类无效，请发送 /categories'
         query = parts[2] if len(parts)>2 else ''
-    page = 1
-    if query.startswith('/page '):
-        parts = query.split(maxsplit=2)
-        if len(parts)<3 or not parts[1].isdigit() or len(parts[1])>4:
-            return '用法：/page 2 Telegram'
-        page = max(1,min(100,int(parts[1])))
-        query = parts[2]
     popular(category)
     result = search(q=query[:100], category=category, limit=5, offset=(page-1)*5)
     body = '\n\n'.join(i['title']+'\n'+i['url'] for i in result['items']) or '暂无匹配资源。'
     body += f"\n\n第 {page} 页 · 共 {result['total']} 条"
-    if result['total']>page*5:
-        body += '\n下一页：/page '+str(page+1)+' '+query[:100]
+    if result['total']>page*5 and page<100:
+        body += '\n下一页：/page '+str(page+1)+' '+('/cat '+category+' ' if category else '')+query[:100]
     sponsored = ads()['items']
     if sponsored:
         ad = sponsored[0]
