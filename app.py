@@ -198,7 +198,14 @@ def search_suggestions(q: str = '', limit: int = 8):
     q=q.strip().lstrip('@')[:80]
     if not q: return {'items':[]}
     result=search(q=q,limit=max(1,min(limit,20)))
-    return {'items':[{'title':r['title'],'username':r['username'],'category':r['category']} for r in result['items']]}
+    items=result['items']
+    if not items and 4<=len(q)<=32 and q.isascii() and q.replace('_','').isalnum():
+        from difflib import SequenceMatcher
+        with connect() as db:
+            candidates=db.execute("SELECT title,username,category FROM resources WHERE status='approved' AND username LIKE ? LIMIT 300",(q[:2]+'%',)).fetchall()
+        scored=[(SequenceMatcher(None,q.lower(),r['username'].lower()).ratio(),dict(r)) for r in candidates]
+        items=[r for score,r in sorted(scored,key=lambda x:x[0],reverse=True) if score>=0.72][:max(1,min(limit,20))]
+    return {'items':[{'title':r['title'],'username':r['username'],'category':r['category']} for r in items]}
 
 @app.get('/api/resources/{resource_id}/related')
 def related_resources(resource_id: int, limit: int = 8):
