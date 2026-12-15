@@ -33,7 +33,10 @@ class PageParser(HTMLParser):
             self.channel = True
         if 'tgme_page_extra' in data.get('class','').split(): self.extra=True
         if tag == 'a':
-            u = urlsplit(data.get('href', ''))
+            try:
+                u = urlsplit(data.get('href', ''))
+            except ValueError:
+                return
             if u.scheme == 'https' and u.hostname == 't.me':
                 parts = u.path.strip('/').split('/')
                 if parts[0] == 's':
