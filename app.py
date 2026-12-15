@@ -90,10 +90,15 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
     if language and language != '不限':
         clauses.append('language=?'); params.append(language)
     where = ' AND '.join(clauses)
+    order = 'created_at DESC, id DESC'
+    rank_params = []
+    if q.strip():
+        order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? THEN 2 ELSE 3 END, created_at DESC, id DESC'
+        rank_params = [q.strip().lstrip('@'), q.strip(), term]
     with connect() as conn:
         total = conn.execute(f'SELECT COUNT(*) FROM resources WHERE {where}', params).fetchone()[0]
         rows = conn.execute(f'''SELECT id,title,category,username,url,description,tags,language,created_at
-            FROM resources WHERE {where} ORDER BY created_at DESC LIMIT ? OFFSET ?''', params + [limit, offset]).fetchall()
+            FROM resources WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?''', params + rank_params + [limit, offset]).fetchall()
     return {'total':total, 'items':[dict(r) for r in rows], 'limit':limit, 'offset':offset}
 
 @app.post('/api/resources')
