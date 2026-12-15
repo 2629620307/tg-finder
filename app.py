@@ -107,7 +107,10 @@ def collection_status():
         if 'discovery_queue' in tables:
             out['queue_total']=db.execute("SELECT count(*) FROM discovery_queue").fetchone()[0]
             out['queue_due']=db.execute("SELECT count(*) FROM discovery_queue WHERE due<=?",(time.time(),)).fetchone()[0]
-        for table,key in [('wikidata_summary','wikidata'),('collector_summary','collector'),('institution_summary','institution'),('collector_heartbeat','heartbeat')]:
+        if 'discovery_priority' in tables and 'discovery_queue' in tables:
+            out['zh_priority_total']=db.execute('SELECT count(*) FROM discovery_queue JOIN discovery_priority USING(username)').fetchone()[0]
+            out['zh_priority_due']=db.execute('SELECT count(*) FROM discovery_queue JOIN discovery_priority USING(username) WHERE due<=?',(time.time(),)).fetchone()[0]
+        for table,key in [('directory_summary','directory'),('wikidata_summary','wikidata'),('collector_summary','collector'),('institution_summary','institution'),('collector_heartbeat','heartbeat')]:
             if table in tables:
                 row=db.execute(f'SELECT * FROM {table} WHERE id=1').fetchone()
                 if row:
