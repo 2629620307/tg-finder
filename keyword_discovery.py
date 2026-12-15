@@ -45,6 +45,24 @@ def discover_wikidata():
         print('Wikidata discovery stopped:',type(exc).__name__,flush=True)
         return None
 
+def directory_names(body):
+    return sorted({m.lower() for m in re.findall(r'https://t\.me/(?:s/)?([A-Za-z0-9_]{5,32})(?![A-Za-z0-9_/])',body) if m.lower() not in {'share','proxy','boost','addstickers','joinchat','login','contact','invoice'}})[:1000]
+
+def import_public_directory():
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
+        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
+    if not due: return
+    try:
+        url='https://raw.githubusercontent.com/5icorgi/telegram-cn-list/HEAD/README.md'
+        with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
+            names=directory_names(response.read(500000).decode('utf-8'))
+        with connect() as db:
+            enqueue(db,names,priority=1)
+        print('Chinese directory candidates:',len(names),flush=True)
+    except Exception as exc:
+        print('Chinese directory failed:',type(exc).__name__,flush=True)
+
 def main():
     init()
     # Operator-curated public usernames, plus user-submitted public channels.
@@ -58,6 +76,7 @@ def main():
             with open(seed_file,encoding='utf-8') as source:
                 from itertools import islice
                 enqueue(db,[line.strip() for line in islice(source,10000)])
+    import_public_directory()
     print('Public seed and submission discovery queued', flush=True)
     if os.getenv('ENABLE_WIKIDATA','1') == '1':
         # At most one attempt per day, including failures.
