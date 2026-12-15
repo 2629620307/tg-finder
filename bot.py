@@ -1,5 +1,6 @@
 """Optional Telegram search bot. Run one instance with BOT_TOKEN configured."""
-import os, json, time, logging
+import os, json, time, logging, secrets
+from collections import OrderedDict
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from app import search, CATEGORIES, connect
@@ -57,16 +58,68 @@ def reply(query):
         body += '\n\n【广告 / Sponsored】\n'+ad['title']+'\n'+ad['url']
     return body
 
+# Short-lived, bounded in-memory callback state, scoped to the originating chat.
+pages = OrderedDict()
+
+def keyboard(chat, query, body):
+    now = time.monotonic()
+    while pages and (len(pages)>=1000 or now-next(iter(pages.values()))[0]>900):
+        pages.popitem(last=False)
+    rows = [[{'text':c,'callback_data':'cat:'+str(i)} for i,c in enumerate(CATEGORIES[:3])],
+            [{'text':c,'callback_data':'cat:'+str(i+3)} for i,c in enumerate(CATEGORIES[3:])],
+            [{'text':'热门分类','callback_data':'hot'}]]
+    page=1
+    base=query
+    if query.startswith('/page '):
+        parts=query.split(maxsplit=2)
+        if len(parts)==3 and parts[1].isascii() and parts[1].isdigit() and len(parts[1])<=4:
+            page=max(1,min(100,int(parts[1])))
+            base=parts[2]
+    nav=[]
+    for label,p in [('上一页',page-1),('下一页',page+1)]:
+        if p<1 or p>100 or (p>page and '\n下一页：' not in body):
+            continue
+        if ' · 共 ' not in body:
+            continue
+        key=secrets.token_hex(8)
+        pages[key]=(now,chat,'/page '+str(p)+' '+base[:120])
+        nav.append({'text':label,'callback_data':'p:'+key})
+    if nav:
+        rows.append(nav)
+    return json.dumps({'inline_keyboard':rows},ensure_ascii=False)
+
+def callback_query(chat, data):
+    if data=='hot':
+        return '/hot'
+    if data.startswith('cat:') and data[4:] in [str(i) for i in range(len(CATEGORIES))]:
+        return '/cat '+CATEGORIES[int(data[4:])]
+    if data.startswith('p:'):
+        item=pages.get(data[2:])
+        if item and item[1]==chat and time.monotonic()-item[0]<900:
+            return item[2]
+    return None
+
 def main():
     offset = 0
     while True:
         try:
-            for update in api('getUpdates', offset=offset, timeout=25, allowed_updates='["message"]'):
+            for update in api('getUpdates', offset=offset, timeout=25, allowed_updates='["message","callback_query"]'):
                 offset = update['update_id']+1
+                cb=update.get('callback_query')
+                if cb:
+                    msg=cb.get('message',{})
+                    chat=msg.get('chat',{})
+                    query=callback_query(chat.get('id'),cb.get('data','')) if chat.get('type')=='private' else None
+                    api('answerCallbackQuery',callback_query_id=cb['id'],text='' if query else '菜单已过期，请重新搜索')
+                    if query:
+                        body=reply(query)
+                        api('sendMessage',chat_id=chat['id'],text=body,reply_markup=keyboard(chat['id'],query,body),disable_web_page_preview='true')
+                    continue
                 msg = update.get('message', {})
                 if msg.get('chat', {}).get('type') != 'private' or not msg.get('text'):
                     continue
-                api('sendMessage', chat_id=msg['chat']['id'], text=reply(msg['text']), disable_web_page_preview='true')
+                body=reply(msg['text'])
+                api('sendMessage', chat_id=msg['chat']['id'], text=body, reply_markup=keyboard(msg['chat']['id'],msg['text'],body), disable_web_page_preview='true')
         except Exception:
             logging.warning('Bot request failed; retrying in 30 seconds')
             time.sleep(30)
