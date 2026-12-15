@@ -117,7 +117,11 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
         rank_params = [q.strip().lstrip('@'), q.strip(), term]
     with connect() as conn:
         # Trigram candidates preserve substring matching; short or wildcard queries use the existing path.
-        if len(q)>=3 and not any(ch in q for ch in '%_') and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
+        if len(q)>=3 and '%' not in q and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
+            if '_' in q:
+                # Treat underscores literally for indexed username searches.
+                where = where.replace('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)', '1=1')
+                params = params[4:]
             where += ' AND id IN (SELECT rowid FROM resource_fts WHERE resource_fts MATCH ?)'
             params.append('"'+q.replace('"','""')+'"')
         total = conn.execute(f'SELECT COUNT(*) FROM resources WHERE {where}', params).fetchone()[0]
@@ -185,7 +189,9 @@ def export_csv(request: Request):
 
 @app.get('/health')
 def health():
-    return {'ok':True,'service':'TG Finder','version':'1.0.0'}
+    mount=os.getenv('RAILWAY_VOLUME_MOUNT_PATH')
+    persistent=bool(mount and DB_PATH.resolve().is_relative_to(Path(mount).resolve()) and os.path.ismount(mount))
+    return {'ok':True,'service':'TG Finder','version':'1.0.0','volume_detected':persistent}
 
 # Commercial API routes
 from commercial import router as commercial_router
