@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from urllib.error import HTTPError
 from collector import DB_PATH, fetch, store
 from institution_verify import pages
-from review import init_audit
+from review import init_audit, suggest
 
 def connect():
     return sqlite3.connect(DB_PATH, timeout=30)
@@ -47,6 +47,16 @@ def main():
         enqueue(db, [r[0] for r in db.execute(
             "SELECT username FROM resources WHERE status='approved' AND category='频道'")])
         init_audit(db)
+        db.execute("CREATE TABLE IF NOT EXISTS language_recheck(id INTEGER PRIMARY KEY)")
+        for rid,title,description,username in db.execute("SELECT id,title,description,username FROM resources WHERE status IN ('pending','approved') AND id NOT IN (SELECT id FROM language_recheck) ORDER BY id LIMIT 500").fetchall():
+            db.execute("UPDATE resources SET language=? WHERE id=?",(suggest(title,description or '',username)['language'],rid))
+            db.execute("INSERT INTO language_recheck VALUES(?)",(rid,))
+        db.execute("CREATE TABLE IF NOT EXISTS historical_recheck(username TEXT PRIMARY KEY)")
+        for (name,) in db.execute("SELECT username FROM resources WHERE status='pending' AND category IN ('频道','群组') AND username NOT IN (SELECT username FROM historical_recheck) ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END,id LIMIT 500").fetchall():
+            if not normalize(name): continue
+            enqueue(db,[name],priority=1)
+            db.execute("UPDATE discovery_queue SET due=0 WHERE username=? AND failures=0",(name,))
+            db.execute("INSERT OR IGNORE INTO historical_recheck VALUES(?)",(name,))
         names=list(pages())[:200]
         enqueue(db,names)
         # Recheck eligible historical pending channels, without overriding provider backoff.
