@@ -3,6 +3,12 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from urllib.request import build_opener,HTTPRedirectHandler,Request
 
+# Curated source: Telegram's own channel FAQ.
+BUILTIN_PAGES={'telegram':'https://telegram.org/faq_channels/'}
+
+def pages():
+    return BUILTIN_PAGES | json.loads(os.getenv('TRUSTED_INSTITUTION_PAGES','{}'))
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
@@ -20,8 +26,7 @@ class Links(HTMLParser):
 def verified(username):
     # Configuration is controlled by deployment operator, never by channel metadata.
     try:
-        pages=json.loads(os.getenv('TRUSTED_INSTITUTION_PAGES','{}'))
-        url=pages.get(username.lower(),'')
+        url=pages().get(username.lower(),'')
         p=urlsplit(url)
         if p.scheme!='https' or not p.hostname or p.username or p.password or p.port not in (None,443): return False
         if not re.fullmatch(r'[a-zA-Z0-9.-]+',p.hostname) or '.' not in p.hostname: return False
