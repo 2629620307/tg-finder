@@ -54,7 +54,7 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS historical_recheck(username TEXT PRIMARY KEY)")
         for (name,) in db.execute("SELECT username FROM resources WHERE status='pending' AND category IN ('频道','群组') AND username NOT IN (SELECT username FROM historical_recheck) ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END,id LIMIT 500").fetchall():
             if not normalize(name): continue
-            enqueue(db,[name],priority=1)
+            enqueue(db,[name],priority=int(db.execute("SELECT 1 FROM resources WHERE username=? AND language='中文'",(name,)).fetchone() is not None))
             db.execute("UPDATE discovery_queue SET due=0 WHERE username=? AND failures=0",(name,))
             db.execute("INSERT OR IGNORE INTO historical_recheck VALUES(?)",(name,))
         names=list(pages())[:200]
