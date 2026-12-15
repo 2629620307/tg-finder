@@ -1,6 +1,6 @@
 """Private bot membership and one-time referral attribution."""
 import secrets, hashlib, hmac, os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 def identity(user_id, secret):
     return hmac.new(secret.encode(),str(user_id).encode(),hashlib.sha256).hexdigest()
 def init(db):
@@ -16,3 +16,15 @@ def register(db, uid, referral=''):
     return code,0,None
 def is_vip(until):
     return bool(until and until>datetime.now(timezone.utc).isoformat())
+
+
+def redeem(db, uid):
+    """Caller holds a write transaction. Ten points buy seven days."""
+    init(db)
+    row=db.execute("SELECT points,vip_until FROM members WHERE uid=?",(uid,)).fetchone()
+    if not row or row[0]<10: return None
+    now=datetime.now(timezone.utc)
+    base=max(now,datetime.fromisoformat(row[1])) if row[1] else now
+    until=(base+timedelta(days=7)).isoformat()
+    db.execute("UPDATE members SET points=points-10,vip_until=? WHERE uid=?",(until,uid))
+    return until
