@@ -131,3 +131,37 @@ def resolve_request(request_id: int, request: Request, accepted: bool=False):
             raise HTTPException(404,'Pending request not found')
     # Acceptance is not payment confirmation and never activates an ad.
     return {'ok':True}
+
+
+class PaymentRecord(BaseModel):
+    amount_minor: int = Field(gt=0,le=100000000)
+    currency: str = Field(pattern=r'^[A-Z]{3}$')
+    reference: str = Field(min_length=4,max_length=100)
+
+@router.post('/api/admin/ad-requests/{request_id}/record-payment')
+def record_payment(request_id: int, item: PaymentRecord, request: Request):
+    """Operator confirms an independently received payment; no payment processing."""
+    require_admin(request)
+    init_ads()
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        init_requests(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS ad_payments(
+            request_id INTEGER PRIMARY KEY, reference TEXT UNIQUE NOT NULL,
+            amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, recorded TEXT NOT NULL)""")
+        row=db.execute("SELECT status FROM ad_requests WHERE id=?",(request_id,)).fetchone()
+        if not row or row[0]!='accepted':
+            raise HTTPException(409,'Only accepted unpaid requests can be recorded')
+        if db.execute("SELECT 1 FROM ad_payments WHERE reference=? OR request_id=?",(item.reference,request_id)).fetchone():
+            raise HTTPException(409,'Payment already recorded')
+        db.execute("INSERT INTO ad_payments VALUES(?,?,?,?,?)",(request_id,item.reference,item.amount_minor,item.currency,datetime.now(timezone.utc).isoformat()))
+        db.execute("UPDATE ad_requests SET status='paid' WHERE id=?",(request_id,))
+    return {'status':'paid','activated':False}
+
+@router.get('/api/admin/revenue')
+def revenue(request: Request):
+    require_admin(request)
+    with connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ad_payments'").fetchone():
+            return {'items':[]}
+        return {'items':[dict(r) for r in db.execute("SELECT currency,sum(amount_minor) AS amount_minor,count(*) AS payments FROM ad_payments GROUP BY currency")]}
