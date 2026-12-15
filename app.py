@@ -193,6 +193,24 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
             FROM resources WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?''', params + rank_params + [limit, offset]).fetchall()
     return {'total':total, 'items':[dict(r) for r in rows], 'limit':limit, 'offset':offset}
 
+@app.get('/api/search/suggestions')
+def search_suggestions(q: str = '', limit: int = 8):
+    q=q.strip().lstrip('@')[:80]
+    if not q: return {'items':[]}
+    result=search(q=q,limit=max(1,min(limit,20)))
+    return {'items':[{'title':r['title'],'username':r['username'],'category':r['category']} for r in result['items']]}
+
+@app.get('/api/resources/{resource_id}/related')
+def related_resources(resource_id: int, limit: int = 8):
+    with connect() as db:
+        row=db.execute("SELECT category,language FROM resources WHERE id=? AND status='approved'",(resource_id,)).fetchone()
+        if not row: raise HTTPException(404,'资源不存在')
+        items=db.execute("""SELECT id,title,username,url,category,language FROM resources
+            WHERE status='approved' AND id!=? AND category=?
+            ORDER BY CASE WHEN language=? THEN 0 ELSE 1 END,id DESC LIMIT ?""",
+            (resource_id,row['category'],row['language'],max(1,min(limit,20)))).fetchall()
+    return {'items':[dict(r) for r in items]}
+
 @app.post('/api/resources')
 def submit_resource(item: ResourceIn):
     if item.category not in CATEGORIES:
@@ -210,12 +228,15 @@ def submit_resource(item: ResourceIn):
     now = datetime.now(timezone.utc).isoformat()
     try:
         with connect() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
+            if conn.execute("SELECT 1 FROM deleted_handles WHERE username=?",(username,)).fetchone():
+                raise HTTPException(409,'该资源已被管理员禁止收录。')
             cur = conn.execute('''INSERT INTO resources(title,category,username,url,description,tags,language,status,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?,'pending',?,?)''', (item.title.strip(),item.category,username,url,item.description.strip(),item.tags.strip(),item.language.strip(),now,now))
             rid = cur.lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(409, '这个 Telegram 链接已经收录或正在审核。')
-    return {'ok':True,'id':rid,'message':'提交成功，等待管理员审核后展示。'}
+    return {'ok':True,'id':rid,'message':'提交成功，等待系统核验后展示。'}
 
 @app.get('/api/admin/pending')
 def pending(request: Request, limit: int=100, offset: int=0, chinese_only: bool=False):
