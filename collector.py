@@ -5,13 +5,23 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.request import urlopen, Request
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from html.parser import HTMLParser
 from review import suggest,publish_public,reconsider
 
 DB_PATH = Path(os.getenv('DATABASE_PATH', '/app/data/tg_finder.db'))
 LIMIT = 50
+
+class PublicTelegramRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        if target.scheme != 'https' or target.netloc.lower() != 't.me':
+            raise HTTPError(req.full_url, code, 'Non-Telegram redirect refused', headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+urlopen = build_opener(PublicTelegramRedirect()).open
 
 class PageParser(HTMLParser):
     def __init__(self):
