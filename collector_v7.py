@@ -28,7 +28,9 @@ def init():
 
 def enqueue(db, names, priority=0):
     db.execute("CREATE TABLE IF NOT EXISTS discovery_priority(username TEXT PRIMARY KEY)")
-    valid=[(n,) for raw in names if (n := normalize(raw))]
+    db.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
+    blocked={row[0] for row in db.execute("SELECT username FROM deleted_handles")}
+    valid=[(n,) for raw in names if isinstance(raw,str) and (n := normalize(raw)) and n not in blocked]
     db.executemany("INSERT OR IGNORE INTO discovery_queue(username) VALUES (?)",valid)
     if priority: db.executemany("INSERT OR IGNORE INTO discovery_priority VALUES (?)",valid)
 
