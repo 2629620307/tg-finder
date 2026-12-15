@@ -1,0 +1,8 @@
+.git
+.env*
+*.session*
+*.db*
+*.sqlite*
+data/
+backups/
+__pycache__/
