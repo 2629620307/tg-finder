@@ -51,17 +51,27 @@ def directory_names(body):
 def import_public_directory():
     with connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
-        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
+        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory_v2',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
     if not due: return
+    count=added=0
+    error=''
     try:
         url='https://raw.githubusercontent.com/5icorgi/telegram-cn-list/HEAD/README.md'
         with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
             names=directory_names(response.read(500000).decode('utf-8'))
         with connect() as db:
+            before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
             enqueue(db,names,priority=1)
+            added=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]-before
+        count=len(names)
+        if not count: error='empty_directory'
         print('Chinese directory candidates:',len(names),flush=True)
     except Exception as exc:
-        print('Chinese directory failed:',type(exc).__name__,flush=True)
+        error=type(exc).__name__+':'+str(getattr(exc,'code',''))
+        print('Chinese directory failed:',error,flush=True)
+    with connect() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS directory_summary(id INTEGER PRIMARY KEY,candidates INTEGER,inserted INTEGER,error TEXT,finished REAL)')
+        db.execute('INSERT OR REPLACE INTO directory_summary VALUES(1,?,?,?,?)',(count,added,error,time.time()))
 
 def main():
     init()
