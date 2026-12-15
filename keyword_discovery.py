@@ -30,7 +30,11 @@ def discover_wikidata():
         with urlopen(req,timeout=45) as response:
             names=wikidata_names(json.loads(response.read(2000000)))
         with connect() as db:
+            before=db.total_changes
             enqueue(db,names)
+            inserted=db.total_changes-before
+            db.execute("CREATE TABLE IF NOT EXISTS wikidata_summary (id INTEGER PRIMARY KEY CHECK(id=1), candidates INTEGER, inserted INTEGER, finished REAL)")
+            db.execute("INSERT OR REPLACE INTO wikidata_summary VALUES(1,?,?,?)",(len(names),inserted,time.time()))
         print('Wikidata candidate usernames:',len(names),flush=True)
         return len(names)
     except Exception as exc:
