@@ -57,7 +57,7 @@ def fetch(username):
         with urlopen(Request('https://t.me/'+username,headers={'User-Agent':'TGFinder/2.0'}),timeout=15) as response:
             if urlsplit(response.geturl()).hostname!='t.me': return None
             group=PageParser(); group.feed(response.read(500000).decode('utf-8',errors='replace'))
-        group.group=bool(re.search(r'\\b[\\d, .]+\\s+members\\b',group.extra_text,re.I))
+        group.group=bool(re.search(r'\b\d[\d, .]*\s+members\b',group.extra_text,re.I))
         return group if group.group and group.meta.get('og:title') else None
     finally:
         time.sleep(3)
