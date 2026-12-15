@@ -2,6 +2,7 @@
 import json
 import os
 from urllib.request import urlopen, Request
+from urllib.error import HTTPError
 BASE='https://tg-finder-production.up.railway.app'
 def get(path, key=None):
     with urlopen(Request(BASE+path,headers={'User-Agent':'TGFinder-health-check/1.0', **({'x-admin-key':key} if key else {})}),timeout=20) as r:
@@ -9,9 +10,15 @@ def get(path, key=None):
 def main():
     health=get('/health')
     assert health['ok'] is True
+    try:
+        get('/api/admin/operational-health')
+    except HTTPError as exc:
+        assert exc.code in (401,403), f'Unexpected admin response: {exc.code}'
+    else:
+        raise AssertionError('Unauthenticated admin health endpoint is accessible')
     status=get('/api/collection-status')
     assert status['approved']>=0 and status['pending']>=0
-    result={'health':health,'collection':status}
+    result={'health':health,'collection':status,'anonymous_admin_denied':True}
     total=status['approved']
     zh=status.get('approved_zh',0)
     assert 0<=zh<=total
