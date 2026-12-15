@@ -73,13 +73,22 @@ def main():
     checked = added = 0
     auto_approved=0
     published=0
+    published_zh=0
     trusted_checked=0
     errors = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
-                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? AND username NOT IN (SELECT username FROM deleted_handles) ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 WHEN NOT ? AND NOT EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, CASE WHEN EXISTS (SELECT 1 FROM resources r WHERE r.username=discovery_queue.username AND r.status='pending') THEN 0 ELSE 1 END, due, username LIMIT ?",
-                                   (time.time(), int(checked % 10 < 8), int(checked % 10 < 8), min(workers, budget-checked))).fetchall()
+                total,zh=db.execute("SELECT count(*),coalesce(sum(language='中文'),0) FROM resources WHERE status='approved'").fetchone()
+                quota=9 if zh/max(1,total)<0.7 else 7
+                # Reserve new Chinese candidates separately from historical rechecks.
+                prefer=int(checked % 10 < quota)
+                fresh=int(checked % 10 < 6)
+                batch = db.execute("""SELECT q.username,q.failures FROM discovery_queue q
+                    WHERE q.due<=? AND q.username NOT IN (SELECT username FROM deleted_handles)
+                    ORDER BY CASE WHEN (EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=q.username))=? THEN 0 ELSE 1 END,
+                    CASE WHEN (NOT EXISTS (SELECT 1 FROM resources r WHERE lower(r.username)=q.username))=? THEN 0 ELSE 1 END,
+                    q.due,q.username LIMIT ?""",(time.time(),prefer,fresh,min(workers,budget-checked))).fetchall()
             if not batch:
                 break
             results = list(pool.map(inspect, [r[0] for r in batch]))
@@ -94,9 +103,10 @@ def main():
                         before=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
                     added += int(store(name, parser))
                     with connect() as db:
-                        after=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
+                        after=db.execute("SELECT status,language FROM resources WHERE username=?",(name,)).fetchone()
                     changed=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                     published+=changed
+                    published_zh+=int(bool(changed and after[1]=='中文'))
                     if name in names:
                         trusted_checked+=1
                         auto_approved+=changed
@@ -125,6 +135,8 @@ def main():
         db.execute("UPDATE collector_heartbeat SET state='finished',checked=?,updated=? WHERE id=1",(checked,time.time()))
         db.execute('CREATE TABLE IF NOT EXISTS daily_publication(day TEXT PRIMARY KEY, published INTEGER NOT NULL)')
         db.execute("INSERT INTO daily_publication VALUES(date('now'),?) ON CONFLICT(day) DO UPDATE SET published=published+excluded.published",(published,))
+        db.execute("CREATE TABLE IF NOT EXISTS daily_chinese_publication(day TEXT PRIMARY KEY,published INTEGER NOT NULL)")
+        db.execute("INSERT INTO daily_chinese_publication VALUES(date('now'),?) ON CONFLICT(day) DO UPDATE SET published=published+excluded.published",(published_zh,))
         import json
         db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(dict(errors,auto_published=published)),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
