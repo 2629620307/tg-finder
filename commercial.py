@@ -169,3 +169,34 @@ def revenue(request: Request):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ad_payments'").fetchone():
             return {'items':[]}
         return {'items':[dict(r) for r in db.execute("SELECT currency,sum(amount_minor) AS amount_minor,count(*) AS payments FROM ad_payments GROUP BY currency")]}
+
+
+@router.get('/api/admin/member-growth')
+def member_growth(request: Request):
+    require_admin(request)
+    from membership import init
+    with connect() as db:
+        init(db)
+        return {'total':db.execute("SELECT count(*) FROM members").fetchone()[0],
+                'vip':db.execute("SELECT count(*) FROM members WHERE vip_until>?",(datetime.now(timezone.utc).isoformat(),)).fetchone()[0],
+                'referred':db.execute("SELECT count(*) FROM members WHERE inviter IS NOT NULL").fetchone()[0],
+                'daily':[dict(r) for r in db.execute("SELECT substr(joined,1,10) AS day,count(*) AS joined FROM members GROUP BY day ORDER BY day DESC LIMIT 30")]}
+
+class VipGrant(BaseModel):
+    code: str = Field(min_length=8,max_length=40)
+    days: int = Field(ge=1,le=365)
+
+@router.post('/api/admin/vip')
+def grant_vip(item: VipGrant, request: Request):
+    require_admin(request)
+    from membership import init
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        init(db)
+        row=db.execute("SELECT vip_until FROM members WHERE code=?",(item.code,)).fetchone()
+        if not row: raise HTTPException(404,'Member not found')
+        now=datetime.now(timezone.utc)
+        base=max(now,datetime.fromisoformat(row[0])) if row[0] else now
+        until=(base+timedelta(days=item.days)).isoformat()
+        db.execute("UPDATE members SET vip_until=? WHERE code=?",(until,item.code))
+    return {'vip_until':until}
