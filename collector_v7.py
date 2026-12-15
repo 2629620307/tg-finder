@@ -84,7 +84,7 @@ def main():
                         auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                 with connect() as db:
                     if parser is not None:
-                        enqueue(db, parser.links, priority=int(bool(re.search(r"[\u3400-\u9fff]", str(getattr(parser,"title",""))))))
+                        enqueue(db, parser.links, priority=int(bool(re.search(r"[\u3400-\u9fff]", parser.meta.get("og:title","")+" "+parser.meta.get("og:description","")))))
                         db.execute("INSERT OR REPLACE INTO discovery_health VALUES (?,0,?)", (name, now))
                         db.execute("UPDATE discovery_queue SET due=?,failures=0 WHERE username=?", (now+86400,name))
                     else:
