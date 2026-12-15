@@ -26,9 +26,11 @@ def init():
             username TEXT PRIMARY KEY, missing INTEGER NOT NULL DEFAULT 0,
             checked REAL NOT NULL)""")
 
-def enqueue(db, names):
-    db.executemany("INSERT OR IGNORE INTO discovery_queue(username) VALUES (?)",
-                   [(n,) for raw in names if (n := normalize(raw))])
+def enqueue(db, names, priority=0):
+    db.execute("CREATE TABLE IF NOT EXISTS discovery_priority(username TEXT PRIMARY KEY)")
+    valid=[(n,) for raw in names if (n := normalize(raw))]
+    db.executemany("INSERT OR IGNORE INTO discovery_queue(username) VALUES (?)",valid)
+    if priority: db.executemany("INSERT OR IGNORE INTO discovery_priority VALUES (?)",valid)
 
 def inspect(name):
     try:
@@ -60,8 +62,8 @@ def main():
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
-                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN due=0 THEN 0 ELSE 1 END, due, username LIMIT ?",
-                                   (time.time(), min(workers, budget-checked))).fetchall()
+                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, due, username LIMIT ?",
+                                   (time.time(), int(checked < budget*0.7), min(workers, budget-checked))).fetchall()
             if not batch:
                 break
             results = list(pool.map(inspect, [r[0] for r in batch]))
@@ -82,7 +84,7 @@ def main():
                         auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
                 with connect() as db:
                     if parser is not None:
-                        enqueue(db, parser.links)
+                        enqueue(db, parser.links, priority=int(bool(re.search(r"[\u3400-\u9fff]", str(getattr(parser,"title",""))))))
                         db.execute("INSERT OR REPLACE INTO discovery_health VALUES (?,0,?)", (name, now))
                         db.execute("UPDATE discovery_queue SET due=?,failures=0 WHERE username=?", (now+86400,name))
                     else:
