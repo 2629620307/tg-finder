@@ -309,6 +309,20 @@ def export_csv(request: Request):
     data = '\ufeff' + output.getvalue()
     return StreamingResponse(iter([data]), media_type='text/csv; charset=utf-8', headers={'Content-Disposition':'attachment; filename=tg_finder_resources.csv'})
 
+@app.get('/api/admin/operational-health')
+def operational_health(request: Request):
+    require_admin(request)
+    with connect() as db:
+        integrity=db.execute("PRAGMA quick_check(1)").fetchone()[0]
+        heartbeat=None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='collector_heartbeat'").fetchone():
+            row=db.execute("SELECT state,checked,budget,updated FROM collector_heartbeat WHERE id=1").fetchone()
+            if row:
+                heartbeat=dict(row)
+                heartbeat['age_seconds']=max(0,int(time.time()-row['updated']))
+        stale=bool(heartbeat and heartbeat['state']=='running' and heartbeat['age_seconds']>1800)
+        return {'database_ok':integrity=='ok','collector':heartbeat,'collector_stale':stale,'ok':integrity=='ok' and not stale}
+
 @app.get('/health')
 def health():
     mount=os.getenv('RAILWAY_VOLUME_MOUNT_PATH')
