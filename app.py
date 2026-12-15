@@ -113,7 +113,18 @@ def collection_status():
                 if row:
                     out[key]=dict(row)
         out['languages']=[dict(r) for r in db.execute("SELECT language,status,count(*) AS count FROM resources GROUP BY language,status")]
-        return out
+        codes={'中文':'zh','英文':'en','日文':'ja','韩文':'ko','俄文':'ru','阿拉伯文':'ar','泰文':'th','越南文':'vi','不限':'und'}
+        for row in out['languages']:
+            row['code']=codes.get(row['language'],'und')
+        for status in ('approved','pending'):
+            n=sum(row['count'] for row in out['languages'] if row['status']==status and row['code']=='zh')
+            out[status+'_zh']=n
+            out[status+'_zh_percent']=round(100*n/max(1,out[status]),2)
+        return JSONResponse(out,media_type='application/json; charset=utf-8')
+
+@app.get('/collection-dashboard',response_class=HTMLResponse)
+def collection_dashboard():
+    return (BASE / 'templates' / 'collection.html').read_text(encoding='utf-8')
 
 @app.get('/api/admin/review-events')
 def review_events(request: Request):
@@ -203,7 +214,7 @@ def submit_resource(item: ResourceIn):
 def pending(request: Request, limit: int=100, offset: int=0):
     require_admin(request)
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
+        rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END, created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
     return {'items':[dict(r)|{'review':suggest(r['title'],r['description'] or '',r['username'])} for r in rows]}
 
 class BatchReview(BaseModel):
