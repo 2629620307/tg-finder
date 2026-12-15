@@ -25,7 +25,7 @@ class PageParser(HTMLParser):
         self.samples = []
         self.sample_depth = 0
     def handle_starttag(self, tag, attrs):
-        data = dict(attrs)
+        data = {key: value or '' for key, value in attrs}
         if tag=='div' and (self.sample_depth or 'tgme_widget_message_text' in data.get('class','').split()): self.sample_depth+=1
         if tag == 'meta' and data.get('property'):
             self.meta[data['property']] = data.get('content', '')
