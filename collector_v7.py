@@ -46,7 +46,7 @@ def main():
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
-                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY due LIMIT ?",
+                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN due=0 THEN 0 ELSE 1 END, due, username LIMIT ?",
                                    (time.time(), min(workers, budget-checked))).fetchall()
             if not batch:
                 break
