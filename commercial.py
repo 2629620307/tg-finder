@@ -77,3 +77,15 @@ def restore(resource_id: int, request: Request):
         if not cur.rowcount:
             raise HTTPException(404,'Unavailable resource not found')
     return {'ok':True}
+
+def record_delivery(ad_id):
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS ad_delivery(ad_id INTEGER PRIMARY KEY, deliveries INTEGER NOT NULL)")
+        db.execute("INSERT INTO ad_delivery VALUES(?,1) ON CONFLICT(ad_id) DO UPDATE SET deliveries=deliveries+1",(ad_id,))
+
+@router.get('/api/admin/ad-delivery')
+def delivery_stats(request: Request):
+    require_admin(request)
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS ad_delivery(ad_id INTEGER PRIMARY KEY, deliveries INTEGER NOT NULL)")
+        return {'items':[dict(r) for r in db.execute("SELECT * FROM ad_delivery ORDER BY deliveries DESC LIMIT 200")]}
