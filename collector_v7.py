@@ -76,6 +76,10 @@ def main():
                 print('Provider restricted requests; stopping this run.', flush=True)
                 break
             time.sleep(5)
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS collector_summary (id INTEGER PRIMARY KEY CHECK(id=1), checked INTEGER, added INTEGER, errors TEXT, finished REAL)")
+        import json
+        db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(errors),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
 
 if __name__ == '__main__':
