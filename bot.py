@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from app import search, CATEGORIES, connect
 from commercial import ads, record_delivery
 from datetime import date, timedelta
-from membership import identity, register, is_vip
+from membership import identity, register, is_vip, redeem
 
 def api(method, **params):
     token = os.environ['BOT_TOKEN']
@@ -26,9 +26,9 @@ def popular(query=None):
             db.execute("INSERT INTO bot_topics VALUES(?,?,1) ON CONFLICT(day,topic) DO UPDATE SET hits=hits+1",(date.today().isoformat(),query))
         return db.execute("SELECT topic,sum(hits) FROM bot_topics GROUP BY topic ORDER BY sum(hits) DESC LIMIT 6").fetchall()
 
-def reply(query, delivery=None):
+def reply(query, delivery=None, vip=False):
     if query.startswith('/start') or query.startswith('/help'):
-        return '欢迎使用 TG Finder。发送关键词搜索已审核的公开资源。\n/categories 分类 · /hot 热门分类 · /page 2 关键词 翻页 · /invite 邀请 · /vip 会员'
+        return '欢迎使用 TG Finder。发送关键词搜索已审核的公开资源。\n/categories 分类 · /hot 热门分类 · /page 2 关键词 翻页 · /invite 邀请 · /vip 会员 · /redeem 兑换'
     if query == '/hot':
         return '热门分类（近7天）\n' + ('\n'.join(f'{r[0]}: {r[1]}' for r in popular()) or '暂无统计')
     if query == '/categories':
@@ -53,7 +53,7 @@ def reply(query, delivery=None):
     body += f"\n\n第 {page} 页 · 共 {result['total']} 条"
     if result['total']>page*5 and page<100:
         body += '\n下一页：/page '+str(page+1)+' '+('/cat '+category+' ' if category else '')+query[:100]
-    sponsored = ads()['items']
+    sponsored = [] if vip else ads()['items']
     if sponsored:
         ad = sponsored[0]
         if delivery is not None and 'id' in ad:
@@ -116,7 +116,10 @@ def main():
                     api('answerCallbackQuery',callback_query_id=cb['id'],text='' if query else '菜单已过期，请重新搜索')
                     if query:
                         delivered=[]
-                        body=reply(query,delivered)
+                        with connect() as db:
+                            db.execute('BEGIN IMMEDIATE')
+                            _,_,until=register(db,identity(chat['id'],os.getenv('MEMBER_SECRET') or os.environ['BOT_TOKEN']))
+                        body=reply(query,delivered,vip=is_vip(until))
                         api('sendMessage',chat_id=chat['id'],text=body,reply_markup=keyboard(chat['id'],query,body),disable_web_page_preview='true')
                         for ad_id in delivered:
                             record_delivery(ad_id)
@@ -131,10 +134,15 @@ def main():
                 with connect() as db:
                     db.execute('BEGIN IMMEDIATE')
                     code,points,until=register(db,uid,referral)
-                if query in ('/vip','/invite'):
+                if query=='/redeem':
+                    with connect() as db:
+                        db.execute('BEGIN IMMEDIATE')
+                        expiry=redeem(db,uid)
+                    body='兑换成功，VIP有效期至 '+expiry if expiry else '积分不足，需要10积分兑换7天VIP。'
+                elif query in ('/vip','/invite'):
                     body='会员状态：'+('VIP' if is_vip(until) else '普通会员')+'\n邀请积分：'+str(points)+'\n邀请链接：https://t.me/TGFinderGlobalSearchBot?start='+code
                 else:
-                    body=reply(query,delivered)
+                    body=reply(query,delivered,vip=is_vip(until))
                 api('sendMessage', chat_id=msg['chat']['id'], text=body, reply_markup=keyboard(msg['chat']['id'],msg['text'],body), disable_web_page_preview='true')
                 for ad_id in delivered:
                     record_delivery(ad_id)
