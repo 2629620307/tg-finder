@@ -48,31 +48,36 @@ def discover_wikidata():
 def directory_names(body):
     return sorted({m.lower() for m in re.findall(r'https://t\.me/(?:s/)?([A-Za-z0-9_]{5,32})(?![A-Za-z0-9_/])',body) if m.lower() not in {'share','proxy','boost','addstickers','joinchat','login','contact','invoice'}})[:1000]
 
+DIRECTORIES = {
+    'somesover': 'https://raw.githubusercontent.com/SomesOver/Telegram/main/README.md',
+    'itgoyo': 'https://raw.githubusercontent.com/itgoyo/TelegramGroup/master/README.md',
+}
+
 def import_public_directory():
-    with connect() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
-        due=db.execute("INSERT INTO discovery_clock VALUES('zh_directory_v3',?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",(int(time.time()),)).rowcount
-    if not due: return
-    count=added=0
-    error=''
-    try:
-        url='https://raw.githubusercontent.com/SomesOver/Telegram/main/README.md'
-        with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
-            names=directory_names(response.read(500000).decode('utf-8'))
-        names=sorted(set(names+['pythonzh','cpluspluszh','golangcn','safe2you','emacs_usr','weekly_books','lianshufa','xueshufa','wikipedia_zh_patrol']))
+    for source,url in DIRECTORIES.items():
         with connect() as db:
-            before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
-            enqueue(db,names,priority=1)
-            added=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]-before
-        count=len(names)
-        if not count: error='empty_directory'
-        print('Chinese directory candidates:',len(names),flush=True)
-    except Exception as exc:
-        error=type(exc).__name__+':'+str(getattr(exc,'code',''))
-        print('Chinese directory failed:',error,flush=True)
-    with connect() as db:
-        db.execute('CREATE TABLE IF NOT EXISTS directory_summary(id INTEGER PRIMARY KEY,candidates INTEGER,inserted INTEGER,error TEXT,finished REAL)')
-        db.execute('INSERT OR REPLACE INTO directory_summary VALUES(1,?,?,?,?)',(count,added,error,time.time()))
+            db.execute("CREATE TABLE IF NOT EXISTS discovery_clock(source TEXT PRIMARY KEY, attempted INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS directory_sources(source TEXT PRIMARY KEY,candidates INTEGER,inserted INTEGER,error TEXT,finished REAL)")
+            due=db.execute("INSERT INTO discovery_clock VALUES(?,?) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted WHERE discovery_clock.attempted<=excluded.attempted-86400",('directory_v13_'+source,int(time.time()))).rowcount
+        if not due: continue
+        count=added=0
+        error=''
+        try:
+            with urlopen(Request(url,headers={'User-Agent':'TGFinder/1.0'}),timeout=15) as response:
+                names=directory_names(response.read(500000).decode('utf-8'))
+            count=len(names)
+            if not count: error='empty_directory'
+            with connect() as db:
+                before=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]
+                enqueue(db,names,priority=1)
+                added=db.execute('SELECT count(*) FROM discovery_queue').fetchone()[0]-before
+        except Exception as exc:
+            error=type(exc).__name__+':'+str(getattr(exc,'code',''))
+        with connect() as db:
+            db.execute('INSERT OR REPLACE INTO directory_sources VALUES(?,?,?,?,?)',(source,count,added,error,time.time()))
+            db.execute('CREATE TABLE IF NOT EXISTS directory_summary(id INTEGER PRIMARY KEY,candidates INTEGER,inserted INTEGER,error TEXT,finished REAL)')
+            db.execute("INSERT OR REPLACE INTO directory_summary SELECT 1,sum(candidates),sum(inserted),coalesce(group_concat(nullif(error,'')),''),max(finished) FROM directory_sources")
+        print('Directory',source,count,added,error,flush=True)
 
 def main():
     init()
