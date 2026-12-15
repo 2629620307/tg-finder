@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
+from review import suggest
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv('DATABASE_PATH', str(BASE / 'data' / 'tg_finder.db')))
@@ -173,7 +174,27 @@ def pending(request: Request, limit: int=100, offset: int=0):
     require_admin(request)
     with connect() as conn:
         rows = conn.execute("SELECT * FROM resources WHERE status='pending' ORDER BY created_at ASC,id ASC LIMIT ? OFFSET ?",(max(1,min(limit,200)),max(0,offset))).fetchall()
-    return {'items':[dict(r) for r in rows]}
+    return {'items':[dict(r)|{'review':suggest(r['title'],r['description'] or '',r['username'])} for r in rows]}
+
+class BatchReview(BaseModel):
+    ids: list[int] = Field(min_length=1,max_length=100)
+
+@app.post('/api/admin/batch-review')
+def batch_review(item: BatchReview, request: Request):
+    require_admin(request)
+    approved=[]; skipped=[]
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        for rid in set(item.ids):
+            row=db.execute("SELECT * FROM resources WHERE id=? AND status='pending'",(rid,)).fetchone()
+            if not row:
+                skipped.append(rid); continue
+            advice=suggest(row['title'],row['description'] or '',row['username'])
+            if advice['risk']:
+                skipped.append(rid); continue
+            db.execute("UPDATE resources SET status='approved',language=CASE WHEN language='不限' THEN ? ELSE language END,updated_at=? WHERE id=?",(advice['language'],datetime.now(timezone.utc).isoformat(),rid))
+            approved.append(rid)
+    return {'approved':approved,'skipped':skipped}
 
 @app.post('/api/admin/{resource_id}/approve')
 def approve(resource_id: int, request: Request):
