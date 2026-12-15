@@ -70,6 +70,8 @@ def store(username, parser):
     now = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
+        conn.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
+        if conn.execute("SELECT 1 FROM deleted_handles WHERE username=?",(username.lower(),)).fetchone(): return False
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
             conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE lower(username)=? AND url=?",(title[:100],description[:500],suggest(title,description,username)['language'],'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
             if not reconsider(conn,username,title,description):
