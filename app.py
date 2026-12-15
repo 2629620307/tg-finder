@@ -267,6 +267,8 @@ def approve(resource_id: int, request: Request):
 def delete_resource(resource_id: int, request: Request):
     require_admin(request)
     with connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
+        conn.execute("INSERT OR IGNORE INTO deleted_handles SELECT lower(username) FROM resources WHERE id=?",(resource_id,))
         cur = conn.execute('DELETE FROM resources WHERE id=?',(resource_id,))
         if not cur.rowcount: raise HTTPException(404,'未找到资源。')
     return {'ok':True}
