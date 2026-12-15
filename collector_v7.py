@@ -43,6 +43,8 @@ def main():
     budget = min(50, max(1, int(os.getenv('V7_LIMIT', '30'))))
     workers = min(2, max(1, int(os.getenv('V7_WORKERS', '2'))))
     with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS deleted_handles(username TEXT PRIMARY KEY)")
+        db.execute("DELETE FROM discovery_queue WHERE username IN (SELECT username FROM deleted_handles)")
         enqueue(db, os.getenv('COLLECTOR_SEEDS', 'telegram,telegramtips,durov').split(','))
         enqueue(db, [r[0] for r in db.execute(
             "SELECT username FROM resources WHERE status='approved' AND category IN ('频道','群组')")])
@@ -76,8 +78,8 @@ def main():
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
-                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 WHEN NOT ? AND NOT EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, due, username LIMIT ?",
-                                   (time.time(), int(checked % 10 < 7), int(checked % 10 < 7), min(workers, budget-checked))).fetchall()
+                batch = db.execute("SELECT username, failures FROM discovery_queue WHERE due<=? AND username NOT IN (SELECT username FROM deleted_handles) ORDER BY CASE WHEN ? AND EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 WHEN NOT ? AND NOT EXISTS (SELECT 1 FROM discovery_priority p WHERE p.username=discovery_queue.username) THEN 0 ELSE 1 END, CASE WHEN EXISTS (SELECT 1 FROM resources r WHERE r.username=discovery_queue.username AND r.status='pending') THEN 0 ELSE 1 END, due, username LIMIT ?",
+                                   (time.time(), int(checked % 10 < 8), int(checked % 10 < 8), min(workers, budget-checked))).fetchall()
             if not batch:
                 break
             results = list(pool.map(inspect, [r[0] for r in batch]))
@@ -121,6 +123,8 @@ def main():
         db.execute('CREATE TABLE IF NOT EXISTS institution_summary (id INTEGER PRIMARY KEY, configured INTEGER, checked INTEGER, approved INTEGER, finished REAL)')
         db.execute('INSERT OR REPLACE INTO institution_summary VALUES(1,?,?,?,?)',(len(names),trusted_checked,auto_approved,time.time()))
         db.execute("UPDATE collector_heartbeat SET state='finished',checked=?,updated=? WHERE id=1",(checked,time.time()))
+        db.execute('CREATE TABLE IF NOT EXISTS daily_publication(day TEXT PRIMARY KEY, published INTEGER NOT NULL)')
+        db.execute("INSERT INTO daily_publication VALUES(date('now'),?) ON CONFLICT(day) DO UPDATE SET published=published+excluded.published",(published,))
         import json
         db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(dict(errors,auto_published=published)),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
