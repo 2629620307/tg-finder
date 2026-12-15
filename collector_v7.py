@@ -43,6 +43,7 @@ def main():
         enqueue(db, [r[0] for r in db.execute(
             "SELECT username FROM resources WHERE status='approved' AND category='频道'")])
     checked = added = 0
+    errors = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while checked < budget:
             with connect() as db:
@@ -55,6 +56,8 @@ def main():
             blocked = any(code in (403, 429) for _, _, code in results)
             for (name, parser, code), (_, failures) in zip(results, batch):
                 now = time.time()
+                if parser is None:
+                    errors[code or 'no_preview'] = errors.get(code or 'no_preview',0)+1
                 if parser is not None:
                     added += int(store(name, parser))
                 with connect() as db:
@@ -73,7 +76,7 @@ def main():
                 print('Provider restricted requests; stopping this run.', flush=True)
                 break
             time.sleep(5)
-    print(f'V7 checked={checked} added={added}', flush=True)
+    print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
 
 if __name__ == '__main__':
     main()
