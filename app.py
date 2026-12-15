@@ -17,7 +17,7 @@ CATEGORIES = ['频道', '群组', '机器人', '工具', '资讯', '其他']
 
 
 def connect():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -40,7 +40,26 @@ def init_db():
         conn.execute('CREATE INDEX IF NOT EXISTS idx_resources_status ON resources(status)')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_resources_category ON resources(category)')
 
+def init_search_index():
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_resource_browse ON resources(status,category,created_at DESC,id DESC)")
+        try:
+            conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS resource_fts USING fts5(title,description,tags,username,content='resources',content_rowid='id',tokenize='trigram')")
+        except sqlite3.OperationalError:
+            return
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
+            conn.execute("INSERT INTO resource_fts(resource_fts) VALUES('rebuild')")
+            conn.execute("""CREATE TRIGGER resource_fts_insert AFTER INSERT ON resources BEGIN
+                INSERT INTO resource_fts(rowid,title,description,tags,username) VALUES(new.id,new.title,new.description,new.tags,new.username); END""")
+            conn.execute("""CREATE TRIGGER resource_fts_delete AFTER DELETE ON resources BEGIN
+                INSERT INTO resource_fts(resource_fts,rowid,title,description,tags,username) VALUES('delete',old.id,old.title,old.description,old.tags,old.username); END""")
+            conn.execute("""CREATE TRIGGER resource_fts_update AFTER UPDATE OF title,description,tags,username ON resources BEGIN
+                INSERT INTO resource_fts(resource_fts,rowid,title,description,tags,username) VALUES('delete',old.id,old.title,old.description,old.tags,old.username);
+                INSERT INTO resource_fts(rowid,title,description,tags,username) VALUES(new.id,new.title,new.description,new.tags,new.username); END""")
+
 init_db()
+init_search_index()
 
 class ResourceIn(BaseModel):
     title: str = Field(min_length=2, max_length=100)
@@ -97,6 +116,10 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
         order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? THEN 2 ELSE 3 END, created_at DESC, id DESC'
         rank_params = [q.strip().lstrip('@'), q.strip(), term]
     with connect() as conn:
+        # Trigram candidates preserve substring matching; short or wildcard queries use the existing path.
+        if len(q)>=3 and not any(ch in q for ch in '%_') and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
+            where += ' AND id IN (SELECT rowid FROM resource_fts WHERE resource_fts MATCH ?)'
+            params.append('"'+q.replace('"','""')+'"')
         total = conn.execute(f'SELECT COUNT(*) FROM resources WHERE {where}', params).fetchone()[0]
         rows = conn.execute(f'''SELECT id,title,category,username,url,description,tags,language,created_at
             FROM resources WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?''', params + rank_params + [limit, offset]).fetchall()
