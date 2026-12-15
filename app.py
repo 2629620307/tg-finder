@@ -112,6 +112,7 @@ def collection_status():
                 row=db.execute(f'SELECT * FROM {table} WHERE id=1').fetchone()
                 if row:
                     out[key]=dict(row)
+        out['languages']=[dict(r) for r in db.execute("SELECT language,status,count(*) AS count FROM resources GROUP BY language,status")]
         return out
 
 @app.get('/api/admin/review-events')
@@ -156,10 +157,10 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
     if language and language != '不限':
         clauses.append('language=?'); params.append(language)
     where = ' AND '.join(clauses)
-    order = 'created_at DESC, id DESC'
+    order = "CASE WHEN language='中文' THEN 0 ELSE 1 END, created_at DESC, id DESC"
     rank_params = []
     if q.strip():
-        order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? THEN 2 ELSE 3 END, created_at DESC, id DESC'
+        order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? THEN 2 ELSE 3 END, CASE WHEN language=\'中文\' THEN 0 ELSE 1 END, created_at DESC, id DESC'
         rank_params = [q.strip().lstrip('@'), q.strip(), term]
     with connect() as conn:
         # Trigram candidates preserve substring matching; short or wildcard queries use the existing path.
