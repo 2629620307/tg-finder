@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.parse import urlsplit
 from html.parser import HTMLParser
-from review import suggest,auto_review,reconsider
+from review import suggest,publish_public,reconsider
 
 DB_PATH = Path(os.getenv('DATABASE_PATH', '/app/data/tg_finder.db'))
 LIMIT = 50
@@ -65,19 +65,19 @@ def fetch(username):
 def store(username, parser):
     title = parser.meta.get('og:title', '').strip()
     description = parser.meta.get('og:description', '').strip()
-    if not title:
+    if not title or not (parser.channel or parser.group):
         return False
     now = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(DB_PATH, timeout=15) as conn:
         conn.execute('BEGIN IMMEDIATE')
         if conn.execute('SELECT id FROM resources WHERE lower(username)=?', (username,)).fetchone():
-            conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE username=? AND url=? AND tags='自动采集'",(title[:100],description[:500],suggest(title,description,username)['language'],'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
-            if not reconsider(conn,username,title,description) and not parser.group:
-                auto_review(conn,username,title,description)
+            conn.execute("UPDATE resources SET title=?,description=?,language=?,category=?,updated_at=? WHERE lower(username)=? AND url=?",(title[:100],description[:500],suggest(title,description,username)['language'],'群组' if parser.group else '频道',now,username,'https://t.me/'+username))
+            if not reconsider(conn,username,title,description):
+                publish_public(conn,username,title,description)
             return False
         advice=suggest(title,description,username)
         conn.execute('''INSERT INTO resources (title, category, username, url, description, tags, language, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (title[:100], '群组' if parser.group else '频道', username, 'https://t.me/'+username, description[:500], '自动采集', advice['language'], 'pending', now, now))
-        if not parser.group: auto_review(conn,username,title,description)
+        publish_public(conn,username,title,description)
     return True
 
 def main():
