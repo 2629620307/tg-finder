@@ -45,18 +45,18 @@ def main():
     with connect() as db:
         enqueue(db, os.getenv('COLLECTOR_SEEDS', 'telegram,telegramtips,durov').split(','))
         enqueue(db, [r[0] for r in db.execute(
-            "SELECT username FROM resources WHERE status='approved' AND category='频道'")])
+            "SELECT username FROM resources WHERE status='approved' AND category IN ('频道','群组')")])
         init_audit(db)
         db.execute("CREATE TABLE IF NOT EXISTS language_recheck_v2(id INTEGER PRIMARY KEY)")
         for rid,title,description,username in db.execute("SELECT id,title,description,username FROM resources WHERE status IN ('pending','approved') AND id NOT IN (SELECT id FROM language_recheck_v2) ORDER BY id LIMIT 500").fetchall():
             db.execute("UPDATE resources SET language=? WHERE id=?",(suggest(title,description or '',username)['language'],rid))
             db.execute("INSERT INTO language_recheck_v2 VALUES(?)",(rid,))
-        db.execute("CREATE TABLE IF NOT EXISTS historical_recheck(username TEXT PRIMARY KEY)")
-        for (name,) in db.execute("SELECT username FROM resources WHERE status='pending' AND category IN ('频道','群组') AND username NOT IN (SELECT username FROM historical_recheck) ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END,id LIMIT 500").fetchall():
+        db.execute("CREATE TABLE IF NOT EXISTS historical_recheck_v3(username TEXT PRIMARY KEY)")
+        for (name,) in db.execute("SELECT username FROM resources WHERE status='pending' AND category IN ('频道','群组') AND username NOT IN (SELECT username FROM historical_recheck_v3) ORDER BY CASE WHEN language='中文' THEN 0 ELSE 1 END,id LIMIT 500").fetchall():
             if not normalize(name): continue
             enqueue(db,[name],priority=int(db.execute("SELECT 1 FROM resources WHERE username=? AND language='中文'",(name,)).fetchone() is not None))
             db.execute("UPDATE discovery_queue SET due=0 WHERE username=? AND failures=0",(name,))
-            db.execute("INSERT OR IGNORE INTO historical_recheck VALUES(?)",(name,))
+            db.execute("INSERT OR IGNORE INTO historical_recheck_v3 VALUES(?)",(name,))
         names=list(pages())[:200]
         enqueue(db,names)
         # Recheck eligible historical pending channels, without overriding provider backoff.
@@ -70,6 +70,7 @@ def main():
         db.execute("INSERT OR REPLACE INTO collector_heartbeat VALUES(1,'running',0,?,?)",(budget,time.time()))
     checked = added = 0
     auto_approved=0
+    published=0
     trusted_checked=0
     errors = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -90,11 +91,13 @@ def main():
                     with connect() as db:
                         before=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
                     added += int(store(name, parser))
+                    with connect() as db:
+                        after=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
+                    changed=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
+                    published+=changed
                     if name in names:
                         trusted_checked+=1
-                        with connect() as db:
-                            after=db.execute("SELECT status FROM resources WHERE username=?",(name,)).fetchone()
-                        auto_approved+=int(bool(after and after[0]=='approved' and (not before or before[0]!='approved')))
+                        auto_approved+=changed
                 with connect() as db:
                     if parser is not None:
                         enqueue(db, sorted(parser.links - {name})[:50], priority=int(suggest(parser.meta.get('og:title',''),parser.meta.get('og:description',''),name)['language']=='中文'))
@@ -119,7 +122,7 @@ def main():
         db.execute('INSERT OR REPLACE INTO institution_summary VALUES(1,?,?,?,?)',(len(names),trusted_checked,auto_approved,time.time()))
         db.execute("UPDATE collector_heartbeat SET state='finished',checked=?,updated=? WHERE id=1",(checked,time.time()))
         import json
-        db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(errors),time.time()))
+        db.execute("INSERT OR REPLACE INTO collector_summary VALUES(1,?,?,?,?)",(checked,added,json.dumps(dict(errors,auto_published=published)),time.time()))
     print(f'V7 checked={checked} added={added} errors={errors}', flush=True)
 
 if __name__ == '__main__':
