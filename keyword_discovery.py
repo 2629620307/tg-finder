@@ -6,13 +6,13 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from collector_v7 import init, connect, enqueue
 
-DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias,tecnología,أخبار,تعليم,новости,образование'
+DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias,tecnología,أخبار,تعليم,новости,образование,旅行資訊,越南,马来西亚,tin tức,công nghệ,berita,teknologi,ข่าว,การศึกษา,ニュース,教育,뉴스,교육,actualités,technologie,Nachrichten,Bildung,notícias,educação'
 
 def main():
     init()
     # Operator-curated public usernames, plus user-submitted public channels.
     with connect() as db:
-        enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr').split(','))
+        enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr,telegramitalia,telegramde,telegramarabic,telegramkr').split(','))
         enqueue(db, [row[0] for row in db.execute("SELECT username FROM resources WHERE status='pending' AND category='频道' ORDER BY id DESC LIMIT 100")])
     print('Public seed and submission discovery queued', flush=True)
     endpoint = os.getenv('DISCOVERY_SEARCH_URL')
@@ -22,7 +22,7 @@ def main():
     if urlsplit(endpoint).scheme != 'https':
         raise ValueError('HTTPS search endpoint required')
     init()
-    for term in os.getenv('DISCOVERY_KEYWORDS', DEFAULT).split(',')[:20]:
+    for term in os.getenv('DISCOVERY_KEYWORDS', DEFAULT).split(',')[:40]:
         query = urlencode({'q': 'site:t.me '+term.strip()})
         headers = {'Accept':'application/json'}
         if os.getenv('DISCOVERY_SEARCH_TOKEN'):
