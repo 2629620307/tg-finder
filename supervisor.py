@@ -21,7 +21,7 @@ def alert(name, code):
 
 def supervise(command):
     delay=5
-    last_alert=-3600
+    last_alert=float("-inf")
     while True:
         started=time.monotonic()
         try:
@@ -30,7 +30,7 @@ def supervise(command):
             code=-1
         now=time.monotonic()
         if now-last_alert>=900:
-            alert(command[0].split("/")[-1],code)
+            alert(os.path.basename(command[1] if len(command)>1 and command[1].endswith(".py") else command[0]),code)
             last_alert=now
         if now-started>300:
             delay=5
