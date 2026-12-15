@@ -1,5 +1,6 @@
 import os,re,unicodedata
 from datetime import datetime,timezone
+from institution_verify import verified
 
 RISK=re.compile(r'诈骗|洗钱|盗号|裸聊|未成年色情|赌博|博彩|色情|casino|porn|stolen|scam|malware|phishing|betting|drugs|мошенничество|казино|наркотики|احتيال|قمار|مخدرات|lừa đảo|cá cược|ma túy|penipuan|judi|詐欺|違法薬物',re.I)
 def suggest(title,description,username):
@@ -18,7 +19,7 @@ def suggest(title,description,username):
 def trusted(username,title,description):
     # Only operator-verified institutional handles, never inferred from a title.
     allow={x.strip().lower() for x in os.getenv('TRUSTED_INSTITUTION_HANDLES','').split(',') if x.strip()}
-    return username.lower() in allow and not suggest(title,description,username)['risk']
+    return not suggest(title,description,username)['risk'] and (username.lower() in allow or verified(username))
 
 def auto_review(db,username,title,description):
     if not trusted(username,title,description): return False
