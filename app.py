@@ -154,3 +154,7 @@ def export_csv(request: Request):
 @app.get('/health')
 def health():
     return {'ok':True,'service':'TG Finder','version':'1.0.0'}
+
+# Commercial API routes
+from commercial import router as commercial_router
+app.include_router(commercial_router)
