@@ -118,10 +118,9 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
     with connect() as conn:
         # Trigram candidates preserve substring matching; short or wildcard queries use the existing path.
         if len(q)>=3 and '%' not in q and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
-            if '_' in q:
-                # Treat underscores literally for indexed username searches.
-                where = where.replace('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)', '1=1')
-                params = params[4:]
+            # FTS already implements literal substring matching; avoid redundant scans.
+            where = where.replace('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)', '1=1')
+            params = params[4:]
             where += ' AND id IN (SELECT rowid FROM resource_fts WHERE resource_fts MATCH ?)'
             params.append('"'+q.replace('"','""')+'"')
         total = conn.execute(f'SELECT COUNT(*) FROM resources WHERE {where}', params).fetchone()[0]
