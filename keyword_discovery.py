@@ -8,10 +8,15 @@ from collector_v7 import init, connect, enqueue
 
 DEFAULT = '新闻,科技,旅行,学习,news,technology,travel,education,noticias,tecnología,أخبار,تعليم,новости,образование,旅行資訊,越南,马来西亚,tin tức,công nghệ,berita,teknologi,ข่าว,การศึกษา,ニュース,教育,뉴스,교육,actualités,technologie,Nachrichten,Bildung,notícias,educação'
 
+def wikimedia_seeds():
+    # Public project group identifiers only; no personal accounts or private invitations.
+    return ['wikipedia_zh_n']
+
 def main():
     init()
     # Operator-curated public usernames, plus user-submitted public channels.
     with connect() as db:
+        enqueue(db, wikimedia_seeds())
         enqueue(db, os.getenv('DISCOVERY_PUBLIC_SEEDS', 'telegram,telegramtips,durov,telegram_es,telegrambr,telegramitalia,telegramde,telegramarabic,telegramkr').split(','))
         enqueue(db, [row[0] for row in db.execute("SELECT username FROM resources WHERE status='pending' AND category='频道' ORDER BY id DESC LIMIT 100")])
         # Import operator-provided, permissioned public usernames from a local file.
