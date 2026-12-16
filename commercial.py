@@ -174,7 +174,7 @@ def revenue(request: Request):
 @router.get('/api/admin/member-growth')
 def member_growth(request: Request):
     require_admin(request)
-    from membership import init
+    from membership import init, parse_expiry
     with connect() as db:
         init(db)
         return {'total':db.execute("SELECT count(*) FROM members").fetchone()[0],
@@ -196,7 +196,7 @@ def grant_vip(item: VipGrant, request: Request):
         row=db.execute("SELECT vip_until FROM members WHERE code=?",(item.code,)).fetchone()
         if not row: raise HTTPException(404,'Member not found')
         now=datetime.now(timezone.utc)
-        base=max(now,datetime.fromisoformat(row[0])) if row[0] else now
+        base=max(now,parse_expiry(row[0]) or now)
         until=(base+timedelta(days=item.days)).isoformat()
         db.execute("UPDATE members SET vip_until=? WHERE code=?",(until,item.code))
     return {'vip_until':until}
