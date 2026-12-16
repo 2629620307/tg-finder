@@ -174,7 +174,7 @@ def revenue(request: Request):
 @router.get('/api/admin/member-growth')
 def member_growth(request: Request):
     require_admin(request)
-    from membership import init, parse_expiry
+    from membership import init
     with connect() as db:
         init(db)
         return {'total':db.execute("SELECT count(*) FROM members").fetchone()[0],
@@ -189,7 +189,7 @@ class VipGrant(BaseModel):
 @router.post('/api/admin/vip')
 def grant_vip(item: VipGrant, request: Request):
     require_admin(request)
-    from membership import init
+    from membership import init, parse_expiry
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
         init(db)
