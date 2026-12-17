@@ -174,11 +174,11 @@ def revenue(request: Request):
 @router.get('/api/admin/member-growth')
 def member_growth(request: Request):
     require_admin(request)
-    from membership import init
+    from membership import init, is_vip
     with connect() as db:
         init(db)
         return {'total':db.execute("SELECT count(*) FROM members").fetchone()[0],
-                'vip':db.execute("SELECT count(*) FROM members WHERE vip_until>?",(datetime.now(timezone.utc).isoformat(),)).fetchone()[0],
+                'vip':sum(is_vip(r[0]) for r in db.execute("SELECT vip_until FROM members WHERE vip_until IS NOT NULL")),
                 'referred':db.execute("SELECT count(*) FROM members WHERE inviter IS NOT NULL").fetchone()[0],
                 'daily':[dict(r) for r in db.execute("SELECT substr(joined,1,10) AS day,count(*) AS joined FROM members GROUP BY day ORDER BY day DESC LIMIT 30")]}
 

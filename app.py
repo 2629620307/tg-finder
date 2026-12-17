@@ -178,8 +178,8 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
     clauses = ["status='approved'"]
     params = []
     if q.strip():
-        term = '%' + q.strip().replace('%','') + '%'
-        clauses.append('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)')
+        term = '%' + q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
+        clauses.append("(title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\')")
         params += [term, term, term, term]
     if category and category in CATEGORIES:
         clauses.append('category=?'); params.append(category)
@@ -189,13 +189,13 @@ def search(q: str = '', category: str = '', language: str = '', limit: int = 50,
     order = "CASE WHEN language='中文' THEN 0 ELSE 1 END, created_at DESC, id DESC"
     rank_params = []
     if q.strip():
-        order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? THEN 2 ELSE 3 END, CASE WHEN language=\'中文\' THEN 0 ELSE 1 END, created_at DESC, id DESC'
+        order = 'CASE WHEN lower(username)=lower(?) THEN 0 WHEN lower(title)=lower(?) THEN 1 WHEN title LIKE ? ESCAPE \'\\\' THEN 2 ELSE 3 END, CASE WHEN language=\'中文\' THEN 0 ELSE 1 END, created_at DESC, id DESC'
         rank_params = [q.strip().lstrip('@'), q.strip(), term]
     with connect() as conn:
-        # Trigram candidates preserve substring matching; short or wildcard queries use the existing path.
-        if len(q)>=3 and '%' not in q and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
+        # Trigram candidates preserve literal substring matching; short queries use escaped LIKE.
+        if len(q)>=3 and conn.execute("SELECT 1 FROM sqlite_master WHERE name='resource_fts_insert'").fetchone():
             # FTS already implements literal substring matching; avoid redundant scans.
-            where = where.replace('(title LIKE ? OR description LIKE ? OR tags LIKE ? OR username LIKE ?)', '1=1')
+            where = ' AND '.join(clauses[0:1] + clauses[2:])
             params = params[4:]
             where += ' AND id IN (SELECT rowid FROM resource_fts WHERE resource_fts MATCH ?)'
             params.append('"'+q.replace('"','""')+'"')
@@ -345,7 +345,9 @@ def operational_health(request: Request):
 def health():
     mount=os.getenv('RAILWAY_VOLUME_MOUNT_PATH')
     persistent=bool(mount and DB_PATH.resolve().is_relative_to(Path(mount).resolve()) and os.path.ismount(mount))
-    return {'ok':True,'service':'TG Finder','version':'1.0.0','volume_detected':persistent}
+    revision=os.getenv('RAILWAY_GIT_COMMIT_SHA','')
+    return {'ok':True,'service':'TG Finder','version':'1.0.0','volume_detected':persistent,
+            'revision':revision.lower() if re.fullmatch(r'[0-9a-fA-F]{40}',revision) else None}
 
 # Commercial API routes
 from commercial import router as commercial_router

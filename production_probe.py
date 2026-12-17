@@ -18,7 +18,14 @@ def main():
         raise AssertionError('Unauthenticated admin health endpoint is accessible')
     status=get('/api/collection-status')
     assert status['approved']>=0 and status['pending']>=0
-    result={'health':health,'collection':status,'anonymous_admin_denied':True}
+    meta=get('/api/meta')
+    assert meta['total']>=0
+    expected=os.getenv('GITHUB_SHA')
+    actual=health.get('revision')
+    result={'health':health,'collection':status,'anonymous_admin_denied':True,
+            'search_metadata_ok':True,
+            'deployment_revision':{'expected':expected,'actual':actual,'verified':bool(expected and expected==actual)},
+            'volume_verified':health.get('volume_detected') is True}
     total=status['approved']
     zh=status.get('approved_zh',0)
     assert 0<=zh<=total
@@ -30,6 +37,10 @@ def main():
         result['database_ok']=True
     else:
         result['database_ok']='not checked: no probe credential'
+    # Smoke checks can pass during a rolling deployment. They are not release acceptance.
+    result['release_accepted']=bool(result['database_ok'] is True and result['deployment_revision']['verified'] and result['volume_verified'])
     print(json.dumps(result,ensure_ascii=False))
+    if os.getenv('REQUIRE_RELEASE_ACCEPTANCE')=='1' and not result['release_accepted']:
+        raise SystemExit('Production release acceptance incomplete')
 if __name__=='__main__':
     main()

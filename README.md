@@ -12,7 +12,7 @@ python -m venv .venv
 pip install -r requirements.txt
 export DATABASE_PATH="$PWD/data/local-test.db"
 export ADMIN_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-python -m unittest discover
+python -m unittest discover -s tests -v
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
@@ -33,9 +33,9 @@ uvicorn app:app --host 127.0.0.1 --port 8000
 ## 试运营验收清单
 
 1. 固定候选 Git commit SHA，下载该提交的源码归档；记录 SHA 和归档校验值。
-2. 对同一 SHA 确认回归测试全部通过，并核对部署平台实际构建提交。/health 的 1.0.0 不是提交一致性的证明。
+2. 对同一 SHA 确认回归测试全部通过，并核对部署平台实际构建提交。/health 的 revision 必须与候选完整 SHA 一致（Railway Git 构建环境提供 RAILWAY_GIT_COMMIT_SHA）；1.0.0 不是提交一致性的证明。
 3. 只读访问 /health、/api/meta、/api/collection-status，核对服务、持久卷及资源统计。
-4. 不带密钥访问 /api/admin/operational-health 应被拒绝；授权运维人员通过 HTTPS 和 x-admin-key 请求头检查该接口，核实 SQLite quick_check 结果。不要输出凭证；缺少凭证或检查未执行均不能记为通过。
+4. 不带密钥访问 /api/admin/operational-health 应被拒绝；授权运维人员通过 HTTPS 和 x-admin-key 请求头检查该接口，核实 SQLite quick_check 结果。不要输出凭证；缺少凭证或检查未执行均不能记为通过。若要在生产探测中使用授权检查，需将已配置的 PROBE_ADMIN_KEY Secret 映射至该步骤的同名环境变量；绝不在日志中输出密钥。探测输出 release_accepted 仅在数据库、持久卷和版本均核实时为 true。
 5. 广告订单、模拟支付、VIP、邀请和恢复测试只在隔离测试环境执行；不执行真实收款或生产写入。
 6. 记录生产入口、固定版本、测试链接、备份恢复验证和剩余限制，再决定是否交付。中文占比与资源总量属于独立增长目标，不阻塞软件交付。
 
