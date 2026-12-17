@@ -19,3 +19,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python production_probe.py
+        env:
+          PROBE_ADMIN_KEY: ${{ secrets.PROBE_ADMIN_KEY }}
